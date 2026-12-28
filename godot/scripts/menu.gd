@@ -19,12 +19,17 @@ func _init(w: War) -> void:
 	visible = false
 	_add(func() -> String: return "RESUME", close)
 	_add(func() -> String: return "TEAM:  " + War.TEAMS[war.player.team], war.change_team)
-	_add(func() -> String: return "MONKEY:  " + Rig.LABELS[war.player.animal], func() -> void: war.player.next_animal())
 	_add(func() -> String: return "TEAM SIZE:  %d v %d" % [war.team_size, war.team_size], _team_size)
 	_add(func() -> String: return "BOTS:  " + SKILLS[war.skill], func() -> void: war.skill = (war.skill + 1) % SKILLS.size())
 	_add(func() -> String: return "FIRST TO:  %d" % war.points_to_win, _points)
 	_add(func() -> String: return "TURNING:  " + ("SMOOTH" if war.player.smooth_turn else "SNAP"),
 		func() -> void: war.player.smooth_turn = not war.player.smooth_turn)
+	_add(func() -> String: return "GRIP:  " + ("TAP TO GRAB AND DROP" if war.player.sticky else "HOLD"),
+		func() -> void: war.player.sticky = not war.player.sticky)
+	_add(func() -> String: return "GORE:  " + ("ON" if war.gore.on else "OFF"), _gore)
+	_add(func() -> String: return "BACK TO BASE", func() -> void:
+		war.player.go_to_base()
+		close())
 	_add(func() -> String: return "RESTART MATCH", func() -> void:
 		war.restart()
 		close())
@@ -105,6 +110,11 @@ func close() -> void:
 func _team_size() -> void:
 	war.team_size = war.team_size % 5 + 1
 	war.fill_teams()
+
+func _gore() -> void:
+	war.gore.on = not war.gore.on
+	if not war.gore.on:
+		war.gore.clear()
 
 func _points() -> void:
 	war.points_to_win = POINTS[(POINTS.find(war.points_to_win) + 1) % POINTS.size()]

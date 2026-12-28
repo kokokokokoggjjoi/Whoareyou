@@ -16,7 +16,8 @@ const SNAP := 45.0
 const SMOOTH := 120.0           # degrees a second
 const RESPAWN := 4.0
 const EYES := 1.0               # height you drop in from
-const HELP := "MONKEY WAR\nright trigger: shoot     left trigger: reload\nB: change gun     three-lines button: menu"
+const TOUCH := {slide = 0.13, fore = 0.17, slot = 0.28, loose = 0.38}      # how close a hand must be to grab each
+const HELP := "MONKEY WAR\nhold GRIP to grab: rifle over your right shoulder, pistol on your right hip\nempty?  A drops the mag, grab a new one from your left hip,\npush it in, then pull the slide back\nthree-lines button: menu"
 
 class Hand:
 	var side: String
@@ -24,13 +25,43 @@ class Hand:
 	var ball := Vector3.ZERO    # where the hand really is, which walls can stop
 	var touching := false
 	var normal := Vector3.UP
+	var gun: Gun
+	var mag: MeshInstance3D     # a magazine or rocket being carried
+	var mag_kind := 0
+	var mag_rounds := 0
+	var helping: Gun            # the other hand's gun, when this hand is on its slide or front grip
+	var on_slide := false
+	var start := 0.0            # where along the gun the slide was grabbed
+	var speed := Vector3.ZERO
+	var closed := false
+	var label := Label3D.new()
+
+	func full() -> bool: return gun != null or mag != null or helping != null
+
+## Somewhere on your body that a gun can hang. Measured from your head, with -z the way your body faces.
+class Slot:
+	var at: Vector3
+	var look: Basis
+	var small: bool             # pistols only
+	var gun: Gun
+
+	func _init(a: Vector3, l: Basis, s: bool) -> void:
+		at = a
+		look = l
+		small = s
 
 var origin := XROrigin3D.new()
 var camera := XRCamera3D.new()
 var hands: Array[Hand] = []
+var slots: Array[Slot] = [
+	Slot.new(Vector3(0.25, -0.42, -0.02), Basis(Vector3.RIGHT, -1.4), true),
+	Slot.new(Vector3(0.2, -0.08, 0.2), Basis(Vector3.RIGHT, 1.4), false),
+	Slot.new(Vector3(-0.2, -0.08, 0.2), Basis(Vector3.RIGHT, 1.4), false),
+]
+const POUCH := Vector3(-0.25, -0.42, -0.04)
 var velocity := Vector3.ZERO
-var animal := 0
 var smooth_turn := false
+var sticky := false             # grip is press-to-grab, press-to-drop
 ## Tests put button values here, for example {right_trigger = 1.0}.
 var fake := {}
 
@@ -42,16 +73,13 @@ var _stick_ready := true
 var _rig: Rig
 var _reflection: Rig
 var _facing := 0.0
-var _held: Array[Guns.Held] = []
-var _guns: Array[MeshInstance3D] = []
-var _rocket: MeshInstance3D
-var _gun := Guns.AR
-var _ammo := Label3D.new()
+var _last_kind := Guns.AR
+var _pouch: Array[MeshInstance3D] = []
 var _wrist := Label3D.new()
 var _message := Label3D.new()
 var _red: MeshInstance3D
 var _red_until := 0.0
-var _help_until := 12.0
+var _help_until := 20.0
 
 func _init(w: War) -> void:
 	war = w
@@ -91,16 +119,12 @@ func _ready() -> void:
 	_sweep.shape = ball
 	_sweep.collision_mask = War.WORLD
 
-	for kind in Guns.STATS.size():
-		_held.append(Guns.Held.new(kind))
-		var gun := Guns.model(Guns.PARTS[kind])
-		gun.top_level = true
-		add_child(gun)
-		_guns.append(gun)
-	_rocket = Guns.model(Guns.ROCKET)
-	_rocket.position = Guns.ROCKET_IN_TUBE
-	_guns[Guns.RPG].add_child(_rocket)
-	for label: Array in [[_ammo, 0.0004], [_wrist, 0.0005], [_message, 0.0016]]:
+	for kind in Guns.STATS.size():      # what you'd get from the pouch on your left hip
+		var m := Guns.part(kind, "_Mag")
+		m.top_level = true
+		add_child(m)
+		_pouch.append(m)
+	for label: Array in [[hands[0].label, 0.0004], [hands[1].label, 0.0004], [_wrist, 0.0005], [_message, 0.0014]]:
 		label[0].font_size = 64
 		label[0].outline_size = 16
 		label[0].pixel_size = label[1]
@@ -124,7 +148,14 @@ func _ready() -> void:
 	_red.mesh = bubble
 	camera.add_child(_red)
 
-	_choose(0)
+	_rig = Rig.new()
+	_reflection = Rig.new()
+	for r: Rig in [_rig, _reflection]:
+		r.top_level = true
+		r.wear(team)
+		add_child(r)
+	_rig.prepare()
+	_rig.head_mesh.visible = false      # you'd be looking at the inside of it
 	spawn()
 
 func head_at() -> Vector3: return camera.global_position
@@ -136,8 +167,8 @@ func _value(h: int, action: String) -> float:
 	var key := ("left_" if h == 0 else "right_") + action
 	if fake.has(key):
 		return float(fake[key])
-	if action == "trigger":
-		return hands[h].controller.get_float("trigger")
+	if action == "trigger" or action == "grip":
+		return hands[h].controller.get_float(action)
 	return 1.0 if hands[h].controller.is_button_pressed(action) else 0.0
 
 ## True once, when a button or trigger goes down.
@@ -159,36 +190,40 @@ func join(t: int) -> void:
 	spawn()
 
 func spawn() -> void:
-	var at := war.spawn_point(team)
-	teleport(at + Vector3.UP * EYES, 0.0 if team == 0 else PI)
-	for g in _held:
-		g.refill()
+	go_to_base()
+	for h in hands:
+		if h.gun != null: h.gun.queue_free()
+		if h.mag != null: h.mag.queue_free()
+		h.gun = null
+		h.mag = null
+		h.helping = null
+	for s in slots:
+		if s.gun != null: s.gun.queue_free()
+		s.gun = null
+	slots[0].gun = _own(Gun.new(Guns.PISTOL))
+	slots[1].gun = _own(Gun.new(Guns.AR))
+	_last_kind = Guns.AR
 	revive()
+
+func go_to_base() -> void:
+	teleport(war.spawn_point(team) + Vector3.UP * EYES, 0.0 if team == 0 else PI)
+
+func _own(gun: Gun) -> Gun:
+	gun.top_level = true
+	add_child(gun)
+	return gun
 
 func on_hurt() -> void:
 	_red_until = war.now + 0.15
 	_buzz(0, 0.6, 0.12)
 
-func on_died() -> void:
-	_buzz(0, 1.0, 0.4)
-	_buzz(1, 1.0, 0.4)
-
-func next_animal() -> void:
-	_choose((animal + 1) % Rig.ANIMALS.size())
-
-func _choose(which: int) -> void:
-	animal = which
-	for old: Rig in [_rig, _reflection]:
-		if old != null:
-			old.queue_free()
-	_rig = Rig.new(Rig.ANIMALS[which])
-	_reflection = Rig.new(Rig.ANIMALS[which])
-	for r: Rig in [_rig, _reflection]:
-		r.top_level = true
-		r.grip("R")
-		r.wear(team)
-		add_child(r)
-	_rig.head_mesh.visible = false      # you'd be looking at the inside of it
+func on_died(way: Vector3, _head: bool, blast: bool) -> void:
+	war.gore.spray(chest(), way, 40, 4.0)
+	if blast:
+		war.gore.chunks(chest(), way, 7, 5.0)
+	for i in 2:
+		_let_go(i)
+		_buzz(i, 1.0, 0.4)
 
 # --- Moving
 
@@ -341,52 +376,211 @@ func tick(dt: float) -> void:
 	_locomotion(dt)
 	if _pressed(0, "menu_button") or _pressed(0, "by_button"):
 		war.menu.toggle()
-	if _pressed(0, "ax_button"):
-		next_animal()
-	var a := _pressed(1, "ax_button")
-	var pull := _pressed(1, "trigger")
-	var change := _pressed(1, "by_button")
-	var reload := _pressed(0, "trigger")
+	var pulls := [_pressed(0, "trigger"), _pressed(1, "trigger")]
+	for i in 2:
+		var h := hands[i]
+		h.speed = h.speed.lerp((h.ball - h.get_meta("was", h.ball)) / dt, 0.35)
+		h.set_meta("was", h.ball)
 
 	_pose(dt)
 	if war.menu.visible:
-		war.menu.point(hands[1].ball, _aim() * Vector3.FORWARD, pull)
+		war.menu.point(hands[1].ball, _aim(1) * Vector3.FORWARD, pulls[1])
 	else:
-		if a and alive():
-			var at := war.spawn_point(team)
-			teleport(at + Vector3.UP * EYES, 0.0 if team == 0 else PI)
 		if not alive() and war.playing and war.now > died_at + RESPAWN:
 			spawn()
 		heal(dt)
 		if alive():
-			_use_gun(pull, change, reload)
+			for i in 2: _grips(i)
+			for i in 2: _work(i)
+			_place()
+			for i in 2: _use(i, pulls[i])
+	_place()
 	_show()
 
-func _aim() -> Basis:
-	return hands[1].controller.global_basis.orthonormalized()
+func _aim(h: int) -> Basis:
+	return hands[h].controller.global_basis.orthonormalized()
 
-func _use_gun(pull: bool, change: bool, reload: bool) -> void:
-	var hand := hands[1].ball
-	var g := _held[_gun]
-	if g.tick(war.now):
-		war.effects.play("click", hand, 0.6)
-	if change:
-		g.reloading = false     # it starts over when you draw it again
-		_gun = (_gun + 1) % _held.size()
-		g = _held[_gun]
-		if g.ammo == 0:
-			g.reload(war.now)
-		war.effects.play("click", hand, 0.6)
-	if reload and g.reload(war.now):
-		war.effects.play("click", hand, 0.6)
-	if not war.fighting():
+# --- Grabbing, dropping and reloading
+
+func _spot(at: Vector3) -> Vector3:
+	return camera.global_position + Basis(Vector3.UP, _facing) * at
+
+func _grips(i: int) -> void:
+	var h := hands[i]
+	var before: bool = _was.get("%dgrip" % i, false)
+	var pressed := _pressed(i, "grip")
+	var released: bool = before and not _was["%dgrip" % i]
+	if pressed and not h.full():
+		_grab(i)
+	elif pressed and sticky and h.helping == null:
+		_let_go(i)
+	elif released and (not sticky or h.helping != null):
+		_let_go(i)
+
+## Takes hold of whatever is nearest, compared to how close it needs to be.
+func _grab(i: int) -> void:
+	var h := hands[i]
+	var other := hands[1 - i]
+	var best := [1.0, Callable()]
+	var offer := func(at: Vector3, kind: String, action: Callable) -> void:
+		var d: float = h.ball.distance_to(at) / TOUCH[kind]
+		if d < best[0]:
+			best[0] = d
+			best[1] = action
+	if other.gun != null:
+		var g := other.gun
+		if g.has_slide():
+			offer.call(g.to_global(g.stats.slide), "slide", func() -> void:
+				h.helping = g
+				h.on_slide = true
+				h.start = g.to_local(h.ball).z - (g.stats.pull * 1.3 if g.locked else 0.0))
+		if g.stats.fore != Vector3.INF:
+			offer.call(g.to_global(g.stats.fore), "fore", func() -> void:
+				h.helping = g
+				h.on_slide = false)
+	for l in war.loose:
+		var take := func() -> void:
+			war.take(l)
+			if l.gun != null:
+				_hold(h, l.gun)
+			else:
+				_carry(h, l.kind, l.rounds)
+		offer.call(l.global_position, "loose", take)
+		if l.gun != null:       # anywhere along the barrel will do
+			offer.call(l.to_global(l.gun.stats.muzzle * 0.6), "loose", take)
+	for s in slots:
+		if s.gun != null:
+			offer.call(_spot(s.at), "slot", func() -> void:
+				_hold(h, s.gun)
+				s.gun = null)
+	offer.call(_spot(POUCH), "slot", func() -> void:
+		var kind := other.gun.kind if other.gun != null else _last_kind
+		_carry(h, kind, Guns.STATS[kind].mag))
+	if best[1].is_valid():
+		best[1].call()
+		war.effects.play("clack", h.ball, 0.4)
+		_buzz(i, 0.4, 0.05)
+
+func _hold(h: Hand, gun: Gun) -> void:
+	if gun.get_parent() == null:
+		_own(gun)
+	h.gun = gun
+	_last_kind = gun.kind
+
+func _carry(h: Hand, kind: int, rounds: int) -> void:
+	h.mag = Guns.part(kind, "_Mag")
+	h.mag.top_level = true
+	add_child(h.mag)
+	h.mag_kind = kind
+	h.mag_rounds = rounds
+
+## Opens a hand: a gun goes on your body if there's a free place right there, or else it drops.
+func _let_go(i: int) -> void:
+	var h := hands[i]
+	if h.helping != null:
+		if h.on_slide and is_instance_valid(h.helping):
+			if h.helping.pulled > 0.75:
+				if h.helping.chambered:
+					war.gore.fling(h.helping.to_global(h.helping.stats.port), h.helping.global_basis * Vector3(1.2, 1.2, 0), 0.018, Gore.BRASS, false)
+				h.helping.rack()
+				war.effects.play("slide", h.ball, 0.8)
+				_buzz(1 - i, 0.6, 0.05)
+			h.helping.pulled = 0.0
+		h.helping = null
+	if h.gun != null:
+		var gun := h.gun
+		h.gun = null
+		if hands[1 - i].helping == gun:
+			hands[1 - i].helping = null
+		if alive():
+			for s in slots:
+				if s.gun == null and (gun.kind == Guns.PISTOL or not s.small) and h.ball.distance_to(_spot(s.at)) < TOUCH.slot:
+					s.gun = gun
+					war.effects.play("clack", h.ball, 0.4)
+					_buzz(i, 0.3, 0.05)
+					return
+		war.drop_gun(gun, gun.global_transform, h.speed)
+	if h.mag != null:
+		war.drop_mag(h.mag_kind, h.mag_rounds, h.ball, h.speed)
+		h.mag.queue_free()
+		h.mag = null
+
+## Both hands on one gun: pushing in a magazine, and pulling the slide.
+func _work(i: int) -> void:
+	var h := hands[i]
+	var g := hands[1 - i].gun
+	if h.helping != null and h.helping != g:
+		h.helping = null
+	if h.helping != null and h.on_slide:
+		var was := g.pulled
+		g.pulled = clampf((g.to_local(h.ball).z - h.start) / (g.stats.pull * 1.3), 0.0, 1.0)
+		if was < 0.75 and g.pulled >= 0.75:
+			war.effects.play("click", h.ball, 0.7)
+			_buzz(i, 0.5, 0.04)
+	if h.mag != null and g != null and g.kind == h.mag_kind and g.mag == Guns.NONE and h.ball.distance_to(g.to_global(g.stats.seat)) < 0.13:
+		g.insert(h.mag_rounds)
+		h.mag.queue_free()
+		h.mag = null
+		war.effects.play("clack", h.ball, 0.9)
+		_buzz(0, 0.6, 0.06)
+		_buzz(1, 0.6, 0.06)
+	if h.gun != null:
+		var drop := _pressed(i, "ax_button")
+		if i == 1:
+			drop = _pressed(i, "by_button") or drop
+		if drop and h.gun.has_slide() and h.gun.mag != Guns.NONE:
+			war.drop_mag(h.gun.kind, h.gun.eject(), h.gun.to_global(h.gun.stats.seat + Vector3.DOWN * 0.08), h.speed)
+			war.effects.play("click", h.ball, 0.8)
+			_buzz(i, 0.4, 0.04)
+
+func _use(i: int, pull: bool) -> void:
+	var h := hands[i]
+	var g := h.gun
+	if g == null or not war.fighting():
 		return
-	if g.try_fire(war.now, _was.get("1trigger", false), pull):
-		var aim := _aim()
-		war.fire(self, g.stats, g.kind, hand, hand + aim * g.stats.muzzle, aim * Vector3.FORWARD)
-		_buzz(1, 1.0 if g.kind == Guns.RPG else 0.5, 0.25 if g.kind == Guns.RPG else 0.05)
-	elif pull and g.reloading:
-		war.effects.play("click", hand, 0.4)
+	if g.try_fire(war.now, _was.get("%dtrigger" % i, false), pull):
+		var steady := hands[1 - i].helping == g and not hands[1 - i].on_slide
+		var way := g.global_basis * Vector3.FORWARD
+		var from: Vector3 = h.ball + g.global_basis.y * g.stats.muzzle.y
+		war.fire(self, g, from if war.can_see(h.ball, from) else h.ball, g.to_global(g.stats.muzzle), way, -g.stats.spread * 0.6 if steady else 0.0)
+		_buzz(i, 1.0 if g.kind == Guns.RPG else 0.5, 0.25 if g.kind == Guns.RPG else 0.05)
+	elif pull and not g.ready_to_fire():
+		war.effects.play("click", h.ball, 0.6)
+
+## Puts every gun and magazine where the hands and body are.
+func _place() -> void:
+	for i in 2:
+		var h := hands[i]
+		if h.gun != null:
+			var aim := _aim(i)
+			var o := hands[1 - i]
+			if o.helping == h.gun and not o.on_slide and o.ball.distance_to(h.ball) > 0.08:
+				# Point it from one hand to the other.
+				var toward := o.ball - h.ball
+				if toward.normalized().dot(-aim.z) > 0.3:
+					aim = Basis.looking_at(toward, aim.y) * Basis.looking_at(h.gun.stats.fore, Vector3.UP).inverse()
+			h.gun.global_transform = Transform3D(aim, h.ball)
+		if h.mag != null:
+			h.mag.global_transform = Transform3D(_aim(i), h.ball)
+	for s in slots:
+		if s.gun != null:
+			s.gun.global_transform = Transform3D(Basis(Vector3.UP, _facing) * s.look, _spot(s.at))
+	var kind := _last_kind
+	for h in hands:
+		if h.gun != null: kind = h.gun.kind
+	for k in _pouch.size():
+		_pouch[k].visible = k == kind and alive() and not war.menu.visible
+		_pouch[k].global_transform = Transform3D(Basis(Vector3.UP, _facing) * Basis(Vector3.RIGHT, 1.2 if k == Guns.RPG else 0.0), _spot(POUCH))
+
+func _status(g: Gun, i: int) -> String:
+	var hip := "grab one at your left hip"
+	if g.kind == Guns.RPG:
+		return "LOADED" if g.mag > 0 else "NO ROCKET\n%s,\npush it in the front" % hip
+	if g.chambered:
+		return "%d / %d" % [g.rounds(), g.stats.mag] if g.mag != Guns.NONE else "1 LEFT, NO MAG\n" + hip
+	if g.mag == Guns.NONE:
+		return "NO MAG\n" + hip
+	return "PULL THE SLIDE" if g.mag > 0 else "EMPTY\n%s drops the mag" % ("A" if i == 1 else "X")
 
 func _pose(dt: float) -> void:
 	var head := camera.global_transform
@@ -398,8 +592,13 @@ func _pose(dt: float) -> void:
 		var aim := into * h.controller.global_basis.orthonormalized()
 		var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
 		var fingers := aim * Vector3.FORWARD
-		var back := aim * (out if h.side == "R" else out + Vector3.UP)
-		if h.touching and h.side == "L":      # lay the palm flat on what it touches
+		var back := aim * (out if h.full() else out + Vector3.UP)
+		if h.full() != h.closed:
+			h.closed = h.full()
+			for r: Rig in [_rig, _reflection]:
+				if h.closed: r.grip(h.side)
+				else: r.release(h.side)
+		if h.touching and not h.full():      # lay the palm flat on what it touches
 			back = into * h.normal
 			var flat := fingers.slide(back)
 			fingers = flat.normalized() if flat.length() > 0.1 else fingers
@@ -415,20 +614,21 @@ func _pose(dt: float) -> void:
 		_reflection.global_transform = flip * _rig.global_transform
 
 func _show() -> void:
-	var hand := hands[1].ball
 	var open := war.menu.visible
-	for i in _guns.size():
-		_guns[i].visible = alive() and i == _gun and not open
-	_guns[_gun].global_transform = Transform3D(_aim(), hand)
-	_rocket.visible = _held[Guns.RPG].ammo > 0
-	var g := _held[_gun]
-	_ammo.visible = alive() and not open
-	_ammo.text = "%s\n%s" % [g.stats.name, "RELOADING" if g.reloading else "%d / %d" % [g.ammo, g.stats.mag]]
-	_ammo.global_position = hand + Vector3.UP * 0.2
+	for i in 2:
+		var h := hands[i]
+		if h.gun != null:
+			h.gun.visible = not open
+			h.gun.rotate_object_local(Vector3.RIGHT, h.gun.kick * 0.07)
+			h.label.text = _status(h.gun, i)
+			h.label.global_position = h.ball + Vector3.UP * 0.24
+		h.label.visible = h.gun != null and not open
+	for s in slots:
+		if s.gun != null: s.gun.visible = not open and alive()
 	_wrist.visible = not open
 	_wrist.text = "HEALTH %d\n%s" % [ceili(health), war.score_line()]
 	_wrist.modulate = Color(1, 0.35, 0.3) if health < 35 else Color.WHITE
-	_wrist.global_position = hands[0].ball + Vector3.UP * 0.14
+	_wrist.global_position = hands[0].ball + Vector3.UP * (0.36 if hands[0].gun != null else 0.16)
 	var words := war.banner
 	if words == "" and not alive():
 		words = "KNOCKED OUT\nback in %d" % maxi(1, ceili(died_at + RESPAWN - war.now))
@@ -436,5 +636,5 @@ func _show() -> void:
 		words = HELP
 	_message.visible = words != "" and not open
 	_message.text = words
-	_message.global_position = camera.global_position + Basis(Vector3.UP, camera.global_rotation.y) * Vector3(0, 0, -2)
+	_message.global_position = camera.global_position + Basis(Vector3.UP, camera.global_rotation.y) * Vector3(0, 0.35, -2)
 	_red.visible = not alive() or war.now < _red_until

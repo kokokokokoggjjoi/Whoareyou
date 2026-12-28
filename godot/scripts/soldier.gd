@@ -30,19 +30,21 @@ func heal(dt: float) -> void:
 	if alive() and war.now > _hurt_at + HEAL_DELAY:
 		health = minf(MAX_HEALTH, health + HEAL_PER_SECOND * dt)
 
-func hurt(damage: float, by: Soldier) -> void:
+## "way" is the direction the bullet or blast was going.
+func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := false, blast := false) -> void:
 	if not alive() or by.team == team or war.now < _safe_until or not war.fighting():
 		return
 	health = maxf(0.0, health - damage)
 	_hurt_at = war.now
 	war.effects.play("hurt", head_at(), 0.8)
+	war.gore.wound(at, way, damage)
 	if alive():
 		on_hurt()
 		return
 	died_at = war.now
-	on_died()
+	on_died(way, head, blast)
 	war.add_point(by.team)
 
 func on_hurt() -> void: pass
-func on_died() -> void: pass
+func on_died(_way: Vector3, _head: bool, _blast: bool) -> void: pass
 func spawn() -> void: pass

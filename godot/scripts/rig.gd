@@ -1,27 +1,28 @@
 class_name Rig
 extends Node3D
-## One of the game's animal models, and the maths that moves its arms.
+## The game's ape model, and the maths that moves its arms.
 ## The origin is the neck. It faces -z.
 
-const ANIMALS := ["Ape", "Frog", "RedPanda"]
-const LABELS := ["APE", "FROG", "RED PANDA"]
 const FINGERS := {
 	"R": ["026", "027", "028", "030", "031", "032", "034", "035"],
 	"L": ["010", "011", "012", "014", "015", "016", "018", "019"],
 }
 
 static var _materials := {}
+static var _pieces := {}
+static var _data := {}
 
-var animal: String
+var team := 0
 var head_mesh: MeshInstance3D
 var _skeleton: Skeleton3D
 var _meshes: Array[MeshInstance3D] = []
 var _rest: Array[Transform3D] = []
 var _head := -1
 
-func _init(which := "Ape") -> void:
-	animal = which
-	var data: Dictionary = (load("res://assets/%s.res" % which) as Resource).get_meta("rig")
+func _init() -> void:
+	if _data.is_empty():
+		_data = (load("res://assets/Ape.res") as Resource).get_meta("rig")
+	var data := _data
 	_skeleton = Skeleton3D.new()
 	add_child(_skeleton)
 	for i in data.names.size():
@@ -36,7 +37,7 @@ func _init(which := "Ape") -> void:
 	var skin := _skeleton.create_skin_from_rest_transforms()
 	for part in ["Body", "Head"]:
 		var node := MeshInstance3D.new()
-		node.mesh = load("res://assets/%s_%s.res" % [which, part])
+		node.mesh = load("res://assets/Ape_%s.res" % part)
 		node.skin = skin
 		_skeleton.add_child(node)
 		node.skeleton = NodePath("..")
@@ -57,12 +58,9 @@ static func material(which: String) -> StandardMaterial3D:
 		_materials[which] = m
 	return _materials[which]
 
-## Only the ape has team textures. The other animals keep their own colors.
-func wear(team: int) -> void:
+func wear(t: int) -> void:
+	team = t
 	for node in _meshes:
-		if animal != "Ape":
-			node.material_override = material("Painted")
-			continue
 		var color := "Black" if team == 0 else "White"
 		node.set_surface_override_material(0, material("Ape_Fur_" + color))
 		node.set_surface_override_material(1, material(("Ape_Face_" if node == head_mesh else "Ape_Chest_") + color))
@@ -119,6 +117,86 @@ func reach(side: String, wrist: Vector3, elbow: Vector3, fingers: Vector3, back:
 	_skeleton.set_bone_pose_rotation(u, (_rest[shoulder_bone].basis.inverse() * gu.basis).get_rotation_quaternion())
 	_skeleton.set_bone_pose_rotation(f, (gu.basis.inverse() * gf.basis).get_rotation_quaternion())
 	_skeleton.set_bone_pose_rotation(h, (gf.basis.inverse() * gh).get_rotation_quaternion())
+
+## Works out the loose pieces ahead of time, so the first death doesn't cause a hitch.
+func prepare() -> void:
+	for part in ["Head", "L", "R"]:
+		_piece(part, _rest[_head if part == "Head" else _skeleton.find_bone("UpperArm." + part)])
+
+## Takes off "Head", "L" or "R" (an arm) and returns it as a loose model and where it was.
+func tear_off(part: String) -> Dictionary:
+	var bone := _head if part == "Head" else _skeleton.find_bone("UpperArm." + part)
+	var node := MeshInstance3D.new()
+	node.mesh = _piece(part, _rest[bone])
+	var look := _meshes[1 if part == "Head" else 0]
+	node.set_surface_override_material(0, look.get_surface_override_material(0))
+	if part == "Head":
+		node.set_surface_override_material(1, look.get_surface_override_material(1))
+	var at := _skeleton.global_transform * _skeleton.get_bone_global_pose(bone)
+	node.add_child(_stump())
+	var hole := _stump()        # and the one left on the body
+	add_child(hole)
+	hole.position = _rest[bone].origin + (Vector3(0, -0.03, -0.05) if part == "Head" else Vector3(0.02 if part == "L" else -0.02, 0, 0))
+	if part == "Head":
+		head_mesh.visible = false
+	else:
+		_skeleton.set_bone_pose_scale(bone, Vector3.ONE * 0.001)
+	return {node = node, at = at.orthonormalized()}
+
+static func _stump() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var ball := SphereMesh.new()
+	ball.radius = 0.055
+	ball.height = 0.09
+	ball.radial_segments = 8
+	ball.rings = 4
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Gore.FLESH.darkened(0.35)
+	m.roughness = 0.2
+	ball.material = m
+	node.mesh = ball
+	return node
+
+## The part of the model that moves with some bone, measured from that bone.
+func _piece(part: String, rest: Transform3D) -> ArrayMesh:
+	if _pieces.has(part):
+		return _pieces[part]
+	var source: Mesh = _meshes[1 if part == "Head" else 0].mesh
+	var made := ArrayMesh.new()
+	var back := rest.affine_inverse()
+	for s in source.get_surface_count():
+		var a := source.surface_get_arrays(s)
+		var per: int = a[Mesh.ARRAY_BONES].size() / a[Mesh.ARRAY_VERTEX].size()
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var index: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+		var any := false
+		for i in range(0, index.size(), 3):
+			if part != "Head" and not _belongs(a, index[i], per, "UpperArm." + part):
+				continue
+			any = true
+			for k in 3:
+				var v := index[i + k]
+				st.set_normal((back.basis * a[Mesh.ARRAY_NORMAL][v]).normalized())
+				st.set_uv(a[Mesh.ARRAY_TEX_UV][v])
+				st.add_vertex(back * a[Mesh.ARRAY_VERTEX][v])
+		if any:
+			st.index()
+			st.commit(made)
+	_pieces[part] = made
+	return made
+
+func _belongs(a: Array, v: int, per: int, ancestor: String) -> bool:
+	var best := 0
+	for i in per:
+		if a[Mesh.ARRAY_WEIGHTS][v * per + i] > a[Mesh.ARRAY_WEIGHTS][v * per + best]:
+			best = i
+	var b: int = a[Mesh.ARRAY_BONES][v * per + best]
+	while b >= 0:
+		if _skeleton.get_bone_name(b) == ancestor:
+			return true
+		b = _skeleton.get_bone_parent(b)
+	return false
 
 ## Copies another rig's pose, for the mirror.
 func copy_from(other: Rig) -> void:

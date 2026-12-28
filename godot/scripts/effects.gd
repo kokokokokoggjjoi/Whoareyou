@@ -29,6 +29,7 @@ func _init() -> void:
 	_sounds = {
 		PISTOL = _noise(0.22, 26, 190, 0.6), AR = _noise(0.15, 34, 140, 0.5), RPG = _noise(0.7, 6, 70, 0.25),
 		boom = _noise(1.3, 4, 45, 0.12), click = _noise(0.05, 90, 900, 0.4), hurt = _noise(0.18, 18, 110, 0.08),
+		clack = _noise(0.09, 60, 420, 0.55), slide = _noise(0.12, 40, 620, 0.7), splat = _noise(0.3, 14, 60, 0.18), whistle = _whistle(),
 	}
 	for i in 16:
 		var v := AudioStreamPlayer3D.new()
@@ -36,6 +37,19 @@ func _init() -> void:
 		v.max_distance = 80.0
 		add_child(v)
 		_voices.append(v)
+
+# The officer's whistle that sends a team over the top.
+static func _whistle() -> AudioStreamWAV:
+	var wav := _noise(1.1, 0.0, 1, 1.0)
+	var bytes := PackedByteArray()
+	bytes.resize(wav.data.size())
+	var phase := 0.0
+	for i in bytes.size() / 2:
+		var t := float(i) / RATE
+		phase += TAU * (2350.0 + 130.0 * sin(TAU * 32.0 * t)) / RATE
+		bytes.encode_s16(i * 2, int(sin(phase) * minf(1.0, t * 20.0) * minf(1.0, (1.1 - t) * 8.0) * 15000))
+	wav.data = bytes
+	return wav
 
 # A burst of noise mixed with a falling tone. "bright" near 1 is a crack, near 0 a rumble.
 static func _noise(seconds: float, fade: float, pitch: float, bright: float) -> AudioStreamWAV:
@@ -97,11 +111,11 @@ func tracer(from: Vector3, to: Vector3) -> void:
 func explosion(at: Vector3, radius: float) -> void:
 	play("boom", at, 1.0)
 	ball(FLASH, at, radius * 0.7, 0.01, 0.12)
-	for i in 10:
+	for i in 14:
 		var o := Vector3(randf_range(-1, 1), randf(), randf_range(-1, 1)).normalized() * radius * 0.35
 		ball(FIRE if i % 2 == 0 else SMOKE, at + o, radius * randf_range(0.25, 0.45), 0.01, randf_range(0.3, 0.7))
 
-func _process(dt: float) -> void:
+func tick(dt: float) -> void:
 	for i in range(_live.size() - 1, -1, -1):
 		var e := _live[i]
 		e.age += dt
