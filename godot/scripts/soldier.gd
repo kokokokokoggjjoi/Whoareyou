@@ -18,6 +18,9 @@ var head_radius := 0.18
 var body_radius := 0.25
 var hit_from := Vector3.ZERO    # where the last thing that hurt us came from
 var killer := ""
+var hit_at := Vector3.ZERO       # the last hit: where, how hard and what did it
+var hit_hard := 0.0
+var hit_how := ""
 var shadow := 0             # which soft shadow on the ground is ours
 var _hurt_at := -100.0
 var _safe_until := 0.0
@@ -43,7 +46,10 @@ func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := 
 	health = maxf(0.0, health - damage)
 	_hurt_at = war.now
 	hit_from = at - way * 3.0
-	war.gore.wound(at, way, damage)
+	hit_at = at
+	hit_hard = damage
+	hit_how = how
+	war.gore.wound(self, at, way, damage, head, blast)
 	war.effects.play("flesh", at, 0.8)
 	if alive():
 		if randf() < 0.6: war.effects.play("hurt", head_at(), 0.7)
@@ -57,6 +63,8 @@ func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := 
 	war.struck(by, self, at, damage, head, how)
 	return true
 
+## The ape model, while it's in use.
+func model() -> Rig: return null
 func on_hurt(_way: Vector3) -> void: pass
 func on_died(_way: Vector3, _head: bool, _blast: bool) -> void: pass
 func spawn() -> void: pass

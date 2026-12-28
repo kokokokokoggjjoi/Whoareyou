@@ -6,6 +6,7 @@ const RESPAWN := 4.0
 const SPEED := 4.0
 const NECK := 0.74
 const DUCK := 0.45
+const PACE := 4.0               # bigger = shorter, quicker strides
 # [aim spread in degrees, seconds before shooting, damage]
 const SKILL := [[6.0, 1.0, 0.45], [3.8, 0.65, 0.65], [2.0, 0.35, 0.9]]
 # How likely each is to go over the top when the whistle blows.
@@ -36,6 +37,15 @@ var _duck_until := 0.0
 var _flee_until := 0.0
 var _flinch := 0.0
 var _stride := 0.0
+var _lean := Vector3.ZERO
+var _look := Quaternion.IDENTITY
+var _running := false
+var _plant := 0.0           # how high the ground is where it last came down
+var _height := 0.0
+var _pin := Vector3.INF       # the very spot it's planted on
+var _drift := Vector3.ZERO    # and how far that ended up from where it would be
+var _down := false          # the running hand is on the ground
+var _blood := 0.0           # and this much is on its palm
 var _voice := 1.0
 var _grenades := 0
 var _throw_at := -10.0      # when the arm started its swing
@@ -58,6 +68,7 @@ func _init(w: War, t: int, j: int) -> void:
 
 func head_at() -> Vector3: return global_position + Vector3.UP * 0.8
 func body_bottom() -> Vector3: return global_position + Vector3.UP * 0.35
+func model() -> Rig: return _rig if _model != null else null
 func eyes() -> Vector3: return global_position + Vector3.UP * 0.75
 func nerve() -> float: return NERVE[job]
 
@@ -69,7 +80,8 @@ func _build() -> void:
 	_rig = Rig.new()
 	_rig.position.y = NECK
 	_rig.wear(team)
-	_rig.grip("R")
+	_rig.curl("R", 0.6, 0.95, 0.75)
+	_blood = 0.0
 	_rig.hat({Guns.RPG: "Cap", Guns.SNIPER: ""}.get(job, War.HELMETS[team]))
 	_model.add_child(_rig)
 	gun = Gun.new(kind)
@@ -117,7 +129,7 @@ func on_died(way: Vector3, head: bool, blast: bool) -> void:
 	war.drop_gun(gun, gun.global_transform, velocity + way * (4.0 if blast else 1.0) + Vector3.UP * 1.5)
 	gun = null
 	if not head: war.effects.play("scream", head_at(), 0.6, _voice)
-	war.gore.kill(_model, _rig, way, head, blast)
+	war.gore.kill(self, _model, _rig, way, head, blast, velocity)
 	_model = null
 	war.effects.no_shadow(shadow)
 
@@ -353,9 +365,10 @@ func _aim_and_shoot(dt: float) -> void:
 			if ready and _in_burst(0.7, 1.6) and (-_nest().gun.global_basis.z).angle_to(way) < 0.08:
 				_nest().shoot(self, skill[0] * 0.55, skill[2] * 0.6)
 		return
-	gun.global_basis = Basis.looking_at(aim, Vector3.UP if absf(aim.normalized().y) < 0.98 else Vector3.BACK)
+	var want := Basis.looking_at(aim, Vector3.UP if absf(aim.normalized().y) < 0.98 else Vector3.BACK)
+	gun.global_basis = Basis(gun.global_basis.get_rotation_quaternion().slerp(want.get_rotation_quaternion(), 1.0 - exp(-16.0 * dt)))
 	var flat := Vector3(aim.x, 0, aim.z)
-	if not ready or (-global_basis.z).angle_to(flat) > 0.26:
+	if not ready or (-gun.global_basis.z).angle_to(aim) > 0.15 or (-global_basis.z).angle_to(flat) > 0.26:
 		return
 	if kind == Guns.SNIPER and randf() < dt * 5.0:      # light catching the scope gives it away
 		war.effects.fire(Effects.FLASH, Color(0.8, 0.9, 1.0), gun.to_global(gun.stats.scope + Vector3(0, 0, -0.35)), Vector3.ZERO, 0.5, 0.2, 0.12)
@@ -374,43 +387,99 @@ func _in_burst(shortest: float, longest: float) -> bool:
 	return war.now < _burst_end
 
 # Apes have no legs, so they run on the hand that isn't holding the gun.
+enum { FORE, RUN, REST, THROW, LOAD, NEST }
+
 func _swing(dt: float) -> void:
 	var speed := velocity.length()
 	var effort := clampf(speed / SPEED, 0, 1)
-	_stride += speed * dt * 3.2
+	_stride += speed * dt * PACE
 	_flinch = move_toward(_flinch, 0.0, dt * 5.0)
-	var lift := maxf(0.0, sin(_stride)) * effort
-	var neck := Vector3(0, NECK, 0)
-	_model.position.y = lift * 0.06
-	_model.rotation = Vector3(-0.22 * effort + _flinch * 0.3, 0, sin(_stride) * 0.06 * effort)
+	# From 0 to 1 the free hand swings forward. From 1 to 2 it's planted and the body goes over it.
+	var step := fposmod(_stride / PI, 2.0)
+	var air := sin(minf(step, 1.0) * PI) * effort
+	var way := global_basis.inverse() * velocity / maxf(speed, 0.01)
+	_lean = _lean.lerp(way * effort, 1.0 - exp(-9.0 * dt))
+	_model.position.y = air * 0.05
+	_model.rotation = Vector3(_lean.z * 0.22 + _flinch * 0.3, 0, -_lean.x * 0.16)
 	# Eyes on whoever it's after, or looking about.
 	var look := Basis(Vector3.UP, sin(war.now * 0.7 + _voice * 40.0) * 0.6)
 	if _sees and _target != null:
-		var way := (global_basis.inverse() * (_target.head_at() - head_at())).normalized()
-		way.z = minf(way.z, -0.3)
-		look = Basis.looking_at(way)
-	_rig.turn_head(look)
-	var aim := -gun.basis.z
+		var to := (global_basis.inverse() * (_target.head_at() - head_at())).normalized()
+		to.z = minf(to.z, -0.3)
+		look = Basis.looking_at(to)
+	_look = _look.slerp(look.get_rotation_quaternion(), 1.0 - exp(-10.0 * dt))
+	_rig.turn_head(Basis(_look))
+
+	var neck := Vector3(0, NECK, 0)
 	if job == Guns.MG and _nest().held_by == self:
+		var g := _model.global_transform.affine_inverse() * _nest().gun.global_transform
 		for side: String in ["L", "R"]:
 			var x := -0.055 if side == "L" else 0.055
-			var at: Vector3 = _model.to_local(_nest().gun.to_global(Mount.HANDLES + Vector3(x, 0, 0)))
-			_rig.reach(side, at + Vector3(0, 0, 0.07) - neck, Vector3(x * 12.0, -1, 0.3), Vector3.FORWARD, Vector3.UP)
+			_rig.curl(side, 0.9, 0.9, 0.5)
+			_rig.move(side, NEST, g * (Mount.HANDLES + Vector3(x, 0, 0.07)) - neck, Rig.palm(-g.basis.z, g.basis.y), dt)
 		return
-	_rig.reach("R", gun.position - aim * 0.07 - neck, Vector3(0.6, -1, 0.2), aim, gun.basis.x)
+	var on := gun.transform
+	on.origin -= neck
+	var held := Rig.on_grip("R", on)
+	_rig.move("R", FORE, held[0], held[1], dt)
+
+	_running = speed > (0.5 if _running else 1.1)
 	var arm := (war.now - _throw_at) / 0.45
 	if arm < 1.6:       # over the shoulder and away
-		var a := lerpf(2.4, 0.2, clampf(arm - 0.35, 0, 1))
-		_rig.reach("L", Vector3(-0.2, 0.15 + 0.45 * sin(a), -0.55 * cos(a)), Vector3(-1, 0, 0.3), Vector3(0, 0.6, -0.8), Vector3.BACK)
-		return
-	var hand := Vector3(-0.3, 0.07 + lift * 0.22, -0.1 - cos(_stride) * 0.3 * effort) - neck
-	var fingers := Vector3(-0.2, 0, -1)
-	var back := Vector3.UP
-	if gun.stats.fore != Vector3.INF:       # standing still, both hands on the gun
-		var k := smoothstep(1.4, 0.4, speed)
-		var fore: Vector3 = gun.position + gun.basis * (gun.stats.fore + Vector3(-0.02, -0.03, 0.05)) - neck
-		hand = hand.lerp(fore, k)
-		if k > 0.5:
-			fingers = (aim + gun.basis.x * 0.5).normalized()
-			back = -gun.basis.y
-	_rig.reach("L", hand, Vector3(-1, -0.2, 0.4), fingers, back)
+		var a := lerpf(2.4, 0.2, smoothstep(0.35, 1.25, arm))
+		_rig.curl("L", 0.7 if arm < 1.0 else 0.1)
+		_rig.move("L", THROW, Vector3(-0.2, 0.05 + 0.5 * sin(a), -0.5 * cos(a)), Rig.palm(Vector3(0, sin(a + 0.7), -cos(a + 0.7)), Vector3(0, cos(a + 0.7), sin(a + 0.7))), dt)
+	elif gun.rounds() == 0 and _loaded_at > war.now and gun.stats.seat != Vector3.INF:
+		# Down to the hip for a fresh one, and up into the gun.
+		var t: float = 1.0 - (_loaded_at - war.now) / gun.stats.bot_reload
+		held = Rig.on_fore("L", on, gun.stats.seat + Vector3(0, -0.06, 0))
+		_rig.curl("L", 0.7)
+		_rig.move("L", LOAD, Vector3(-0.24, -0.44, 0.02).lerp(held[0], smoothstep(0.45, 0.85, t)), held[1], dt)
+	elif gun.stats.fore != Vector3.INF and not _running:       # standing still, both hands on the gun
+		held = Rig.on_fore("L", on, gun.stats.fore)
+		_rig.curl("L", 0.5, 0.5, 0.4)
+		_rig.move("L", FORE, held[0], held[1], dt)
+	else:
+		_run_hand(step, air, way, effort, dt)
+
+## The free hand on the ground. While it's down it stays where it is and the body moves past it.
+func _run_hand(step: float, air: float, way: Vector3, effort: float, dt: float) -> void:
+	const HALF := PI / PACE / 2.0
+	var along := lerpf(-HALF, HALF, smoothstep(0.0, 1.0, step)) if step < 1.0 else lerpf(HALF, -HALF, step - 1.0)
+	var spot := Vector3(-0.27, 0, -0.08) + way * along * minf(1.0, effort * 3.0)
+	var up: Vector3 = global_basis.inverse() * _floor.normal if _floor else Vector3.UP
+	var fingers := (Vector3.FORWARD + way * effort * 0.7).slide(up)
+	fingers = fingers.normalized()
+	var down := step >= 1.0 and effort > 0.3
+	var near := global_position.distance_to(war.player.head_at()) < 24.0
+	var ground: float = (_floor.position.y if _floor else global_position.y) - (up.x * spot.x + up.z * spot.z) / maxf(up.y, 0.3)
+	if near and down != _down:
+		# Look at the ground under the hand itself, which may be a step up or down from the body.
+		var ahead := global_position + global_basis * (spot + way * (0.0 if down else HALF * 2.0))
+		var hit := war.ray(ahead + Vector3.UP * 0.55, ahead + Vector3.DOWN * 0.5)
+		if hit: ground = hit.position.y
+		_plant = ground
+	elif not near or effort < 0.3: _plant = ground
+	_height = move_toward(_height, _plant, dt * 4.0) if absf(_height - _plant) < 1.0 else _plant
+	spot.y = _height - global_position.y
+	var natural := global_transform * spot
+	if down:
+		if _pin == Vector3.INF: _pin = natural + _drift
+		_drift = _pin - natural
+		if _drift.length() > 0.3:       # turned too far to keep it there, or been moved somewhere else
+			_drift = _drift.normalized() * 0.3 if _drift.length() < 1.0 else Vector3.ZERO
+			_pin = Vector3.INF
+	else:
+		_pin = Vector3.INF
+		_drift *= exp(-10.0 * dt)
+	spot += global_basis.inverse() * _drift
+	if down and not _down and near:
+		_blood = war.gore.press(global_transform * spot, _floor.normal if _floor else Vector3.UP, global_basis * fingers, true, _blood)
+		_rig.bloody(_blood, _blood)
+	_down = down
+	# The wrist leads as it swings, and the fingers trail.
+	var look := Rig.palm((fingers - up * air * 0.9).normalized(), (up + fingers * air * 0.9).normalized())
+	var into := _model.transform.affine_inverse()
+	var wrist := spot + up * (0.014 + air * 0.17) - fingers * 0.06
+	_rig.curl("L", air * 0.5)
+	_rig.move("L", RUN if _running else REST, into * wrist - Vector3(0, NECK, 0), into.basis * look, dt)

@@ -239,7 +239,7 @@ func tick(dt: float) -> void:
 			var x := -1.0 if hand == "L" else 1.0
 			var down := Vector3(x * 0.26, -Bot.NECK + 0.16 + breath, -0.2)
 			var high := Vector3(x * 0.3, 0.42 + 0.08 * sin(_clock * 16.0 + x), -0.12)
-			ape.reach(hand, down.lerp(high, up), Vector3(x, -0.2, 0.4), Vector3(0, -0.15, -1).lerp(Vector3.UP, up), Vector3.UP.lerp(Vector3(0, 0, 1), up))
+			ape.reach(hand, down.lerp(high, up), Vector3(0, -0.15, -1).lerp(Vector3.UP, up), Vector3.UP.lerp(Vector3(0, 0, 1), up))
 	_write()
 
 	# Out through the door, or lost in the woods.

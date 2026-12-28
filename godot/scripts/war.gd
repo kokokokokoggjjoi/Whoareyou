@@ -428,6 +428,7 @@ func explode(at: Vector3, radius: float, damage: float, by: Soldier, how: String
 		var d := maxf(0.0, at.distance_to(s.chest()) - s.body_radius)
 		if d < radius and (can_see(at, s.chest()) or can_see(at, s.head_at())):
 			s.hurt(damage * (1.0 - 0.75 * d / radius), by, s.chest(), (s.chest() - at + Vector3.UP * 0.3).normalized(), false, true, how)
+	gore.blast(at, radius)
 	for l in loose:     # everything nearby is thrown about
 		var d := l.global_position.distance_to(at)
 		if d < radius and l.on_rack < 0:
@@ -469,7 +470,9 @@ func fire(shooter: Soldier, gun: Gun, origin: Vector3, muzzle: Vector3, aim: Vec
 		var way := aim.rotated(side.rotated(aim, randf() * TAU), deg_to_rad(maxf(0.0, stats.spread + extra_spread)) * sqrt(randf()))
 		var hit := trace(shooter, origin, way, stats.reach)
 		var end: Vector3 = origin + way * hit.distance
-		if p % 3 == 0: effects.tracer(muzzle, end)
+		if p % 3 == 0:
+			effects.tracer(muzzle, end)
+			gore.shot(origin, way, hit.distance, stats.damage)
 		_near_miss(shooter, origin, way, hit)
 		if hit.victim != null:
 			var h: Dictionary = hurts.get_or_add(hit.victim, {damage = 0.0, at = end, way = way, head = false})

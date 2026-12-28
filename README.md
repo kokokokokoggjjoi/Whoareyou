@@ -47,6 +47,10 @@ Reloading:
 - **Shotgun**: push shells in underneath, two at a time, and pump it after every shot.
 - **RPG**: push a rocket into the front of the tube.
 
+Bullets leave holes that bleed down the fur, bodies go limp, and big hits take off heads and arms.
+A direct hit from a rocket leaves only pieces. Put a hand in blood and it leaves prints. "Gore" in
+the menu turns all of that off.
+
 Dead monkeys drop their guns. Spare guns, grenades and bananas (they heal you) lie on the tables
 in the back trench. Five knockouts without dying earns a red smoke canister, which calls down
 artillery where you throw it. Points raise your rank, and ranks unlock hats.
@@ -66,8 +70,10 @@ match is paused while it is open, and settings are saved.
 - Lobby: `godot/scripts/lobby.gd`, and `godot/tools/build_lobby.gd` for the stump (then run it)
 - Ranks and hats: top of `godot/scripts/record.gd`
 - Sky, rain and times of day: `godot/scripts/weather.gd`
-- Sounds: `godot/tools/build_sounds.py`, then run it. Smoke and cloud pictures: `build_pictures.py`
-- Blood: `godot/scripts/gore.gd`
+- Sounds: `godot/tools/build_sounds.py`, then run it. Smoke, cloud and blood pictures: `build_pictures.py`
+- Blood and wounds: `godot/scripts/gore.gd`, and `rig.gd` for the ones on the fur. Limp bodies:
+  `ragdoll.gd`. Torn-off pieces: `godot/tools/build_gore.gd`, then run it
+- How the arms and hands move: `godot/scripts/rig.gd`
 - Ape textures: the `Ape_*` pictures in `godot/assets`
 
 ## Testing and building
@@ -75,7 +81,7 @@ match is paused while it is open, and settings are saved.
 ```
 godot --headless --path godot --import
 godot --headless --path godot --script tools/test_game.gd              # everything, or for one part:
-godot --headless --path godot --script tools/test_game.gd -- battle    # lobby moving menu guns things battle flags stand
+godot --headless --path godot --script tools/test_game.gd -- battle    # lobby moving menu guns things arms gore battle flags stand
 godot --headless --path godot --export-release Quest raw.apk
 python godot/tools/quest_apk.py raw.apk HLP.apk debug.keystore MonkeyWar.apk
 ```

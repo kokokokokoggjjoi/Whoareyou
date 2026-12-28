@@ -7,6 +7,7 @@ const JUMP_POWER := 1.1         # bigger = your push gives you more speed
 const MAX_SPEED := 6.5          # the fastest a push can throw you
 const MIN_SPEED := 0.4          # slower pushes just stop you
 const SLIP := 0.03              # 0 = hands stick completely, 1 = ice
+const MOST_PUSH := 9.0         # metres a second your hands can move you, so a hand that comes unstuck doesn't throw you
 const LET_GO := 1.0             # a hand stuck this far from your real hand lets go
 const HAND_RADIUS := 0.05
 const HAND_OFFSET := Vector3(0, 0, -0.04)
@@ -47,7 +48,12 @@ class Hand:
 	var on_slide := false
 	var start := 0.0            # where along the gun the slide was grabbed
 	var speed := Vector3.ZERO
-	var closed := false
+	var up := Vector3.UP        # the surface it's lying on
+	var flat := 0.0             # how flat it's lying, 0 to 1
+	var touched_at := -10.0
+	var printed_at := -10.0
+	var curl := Vector3.ZERO    # first finger, second finger and thumb
+	var blood := 0.0            # on the palm
 	var label := Label3D.new()
 
 	func full() -> bool: return gun != null or mag != null or helping != null or thing != null or mount != null
@@ -76,6 +82,8 @@ var slots: Array[Slot] = [
 const POUCH := Vector3(-0.25, -0.42, -0.04)
 const GRENADES := Vector3(0.1, -0.3, -0.15)
 const SIGNAL := Vector3(-0.1, -0.28, -0.15)
+## What a hand is busy with, which decides how it's held.
+enum { FREE, GRIP, FORE, SLIDE, MOUNT, POINT }
 var velocity := Vector3.ZERO
 var smooth_turn := false
 var sticky := false             # grip is press-to-grab, press-to-drop
@@ -281,7 +289,6 @@ void fragment() {
 		r.top_level = true
 		r.wear(team)
 		add_child(r)
-	_rig.prepare()
 	_reflection.hat(war.record.settings.hat)
 	_rig.head_mesh.visible = false      # you'd be looking at the inside of it
 
@@ -301,6 +308,7 @@ func next_hat() -> void:
 
 func main() -> int: return 0 if lefty else 1
 func head_at() -> Vector3: return camera.global_position
+func model() -> Rig: return _rig
 func body_bottom() -> Vector3: return camera.global_position + Vector3.DOWN * 0.5
 
 # --- Buttons
@@ -389,9 +397,11 @@ func on_died(way: Vector3, _head: bool, blast: bool) -> void:
 	_red = 1.0
 	war.record.totals.deaths += 1
 	war.sounds.tell("scream", 0.35)
-	war.gore.spray(chest(), way, 40, 4.0)
+	war.gore.spray(chest(), way, 30, 4.0)
+	war.gore.throw_behind(chest(), way, 0.8, 3)
+	_rig.splash(0.7)
 	if blast:
-		war.gore.chunks(chest(), way, 7, 5.0)
+		war.gore.bits(chest(), way, 9, 5.0)
 	for i in 2:
 		_let_go(i)
 		_buzz(i, 1.0, 0.4)
@@ -437,6 +447,7 @@ func teleport(head: Vector3, facing: float) -> void:
 	origin.global_position += head - camera.global_position
 	_body.global_position = head
 	velocity = Vector3.ZERO
+	_lying = false
 	_speeds.clear()
 	for h in hands:
 		h.ball = _target(h)
@@ -445,12 +456,15 @@ func teleport(head: Vector3, facing: float) -> void:
 	_was_head = head
 
 var _was_head := Vector3.ZERO
+var _lying := false             # at rest on the ground
 
 func _shift(by: Vector3) -> void:
 	origin.global_position += by
 	_body.global_position += by
+	_message.global_position += by
 	for h in hands:
 		h.ball += by
+		h.set_meta("was", h.get_meta("was", h.ball) + by)     # or it would look like a very fast hand
 
 func _turn(radians: float) -> void:
 	var head := camera.global_position
@@ -458,6 +472,10 @@ func _turn(radians: float) -> void:
 	origin.global_position += head - camera.global_position
 	for h in hands:
 		h.ball = head + (h.ball - head).rotated(Vector3.UP, radians)
+		h.set_meta("was", head + (h.get_meta("was", h.ball) - head).rotated(Vector3.UP, radians))
+		h.set_meta("off", h.get_meta("off", h.ball - head).rotated(Vector3.UP, radians))
+		h.up = h.up.rotated(Vector3.UP, radians)
+	_facing += radians      # your shoulders come with you
 	velocity = velocity.rotated(Vector3.UP, radians)
 	for i in _speeds.size():
 		_speeds[i] = _speeds[i].rotated(Vector3.UP, radians)
@@ -532,9 +550,12 @@ func _locomotion(dt: float) -> void:
 			touching += 1
 	if touching > 0:
 		velocity = Vector3.ZERO
-		by += push / touching
+		by += (push / touching).limit_length(MOST_PUSH * dt)
+		_lying = false
 	else:
-		velocity.y -= GRAVITY * dt
+		# Gravity on something that's already lying still would only make your view shake.
+		_lying = _lying and _body.test_move(_body.global_transform, Vector3.DOWN * 0.02)
+		if not _lying: velocity.y -= GRAVITY * dt
 		by += velocity * dt
 	var speed := velocity
 	var normal := _move_body(by)
@@ -544,6 +565,7 @@ func _locomotion(dt: float) -> void:
 		velocity = Vector3(speed.x * keep, 0, speed.z * keep)
 		if velocity.length() < 0.15:
 			velocity = Vector3.ZERO
+			_lying = true
 	origin.global_position += _body.global_position - camera.global_position
 
 	for h in hands:
@@ -578,6 +600,9 @@ func _locomotion(dt: float) -> void:
 ## A hand landing on something: louder the harder it lands.
 func _slap(i: int, speed: float) -> void:
 	var h := hands[i]
+	if war.now > h.printed_at + 0.22:
+		h.printed_at = war.now
+		h.blood = war.gore.press(h.ball - h.normal * HAND_RADIUS, h.normal, _flat_fingers(i, h.normal), h.side == "L", h.blood)
 	if speed < 0.4: return
 	var on := war.ray(h.ball + h.normal * 0.02, h.ball - h.normal * 0.15)
 	var hard: bool = on and on.collider.get_meta("what", "dirt") != "dirt"
@@ -618,7 +643,7 @@ func tick(dt: float) -> void:
 		if h.gun != null: h.gun.tick(dt)
 	for s in slots:
 		if s.gun != null: s.gun.tick(dt)
-	_pose(dt)
+	_face_body(dt)
 	if war.menu.visible:
 		war.menu.point(hands[main()].ball, _aim(main()) * Vector3.FORWARD, pulls[main()], main())
 	else:
@@ -635,6 +660,7 @@ func tick(dt: float) -> void:
 			for i in 2: _strike(i)
 			_tips()
 	_place()
+	_pose(dt)
 	_show(dt)
 
 func _aim(h: int) -> Basis:
@@ -978,29 +1004,73 @@ func _status(g: Gun, i: int) -> String:
 	if g.mag > 0: return "%d LEFT\nPULL THE BOLT" % g.mag if g.stats.manual else "PULL THE SLIDE"
 	return "EMPTY\n%s drops the mag" % ("A" if i == 1 else "X")
 
-func _pose(dt: float) -> void:
-	var head := camera.global_transform
-	_facing = lerp_angle(_facing, head.basis.get_euler().y, 1.0 - exp(-7.0 * dt))
-	_rig.global_transform = Transform3D(Basis(Vector3.UP, _facing), head.origin + head.basis * Vector3(0, -0.02, 0.07))
-	var into := _rig.global_basis.inverse()
-	_rig.turn_head(into * head.basis.orthonormalized())
-	for h in hands:
-		var aim := into * h.controller.global_basis.orthonormalized()
-		var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
-		var fingers := aim * Vector3.FORWARD
-		var back := aim * (out if h.full() else out + Vector3.UP)
-		if h.full() != h.closed:
-			h.closed = h.full()
-			for r: Rig in [_rig, _reflection]:
-				if h.closed: r.grip(h.side)
-				else: r.release(h.side)
-		if h.touching and not h.full():      # lay the palm flat on what it touches
-			back = into * h.normal
-			var flat := fingers.slide(back)
-			fingers = flat.normalized() if flat.length() > 0.1 else fingers
-		var wrist := _rig.to_local(h.mount.handles() if h.mount != null else h.ball) - fingers * 0.07
-		_rig.reach(h.side, wrist, Vector3(out.x, -0.6, 0.5), fingers, back)
+## Your body turns to follow your head.
+func _face_body(dt: float) -> void:
+	var b := camera.global_basis
+	# Looking straight down or up, "forward" says nothing about which way you face, but the top of your head does.
+	var ahead := (-b.z + b.y * b.z.y).slide(Vector3.UP)
+	if ahead.length() > 0.1:
+		_facing = lerp_angle(_facing, atan2(-ahead.x, -ahead.z), 1.0 - exp(-7.0 * dt))
+	_rig.global_transform = Transform3D(Basis(Vector3.UP, _facing), camera.global_position + b * Vector3(0, -0.02, 0.07))
+	_rig.turn_head(_rig.global_basis.inverse() * b.orthonormalized())
 
+## Which way the fingers point when a hand is flat on something.
+func _flat_fingers(i: int, up: Vector3) -> Vector3:
+	var aim := _aim(i)
+	var flat := (aim * Vector3.FORWARD).slide(up) + (aim * Vector3.UP).slide(up) * 0.5
+	return flat.normalized() if flat.length() > 0.05 else (aim * Vector3.RIGHT).cross(up).normalized()
+
+func _pose(dt: float) -> void:
+	var into := _rig.global_transform.affine_inverse()
+	for i in 2:
+		var h := hands[i]
+		var aim := _aim(i)
+		var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
+		var pull := _value(i, "trigger")
+		var squeeze := _value(i, "grip")
+		var job := FREE
+		var curl := Vector3(0.12 + pull * 0.8, 0.15 + squeeze * 0.8, 0.1 + maxf(pull, squeeze) * 0.7)
+		var held := []
+		if war.menu.visible:
+			job = POINT
+			curl = Vector3(0, 0.95, 0.8)
+		elif h.gun != null:
+			job = GRIP
+			curl = Vector3(0.5 + pull * 0.35, 0.95, 0.75)
+			held = Rig.on_grip(h.side, h.gun.global_transform)
+		elif h.mount != null:
+			job = MOUNT
+			curl = Vector3(0.9, 0.9, 0.5)
+			var b := h.mount.gun.global_basis.orthonormalized()
+			held = [h.mount.gun.to_global(Mount.HANDLES + Vector3(out.x * 0.055, 0, 0.07)), Rig.palm(-b.z, b.y)]
+		elif h.helping != null:
+			var s := h.helping.stats
+			var pump: bool = s.slide == s.fore
+			job = SLIDE if h.on_slide and not pump else FORE
+			curl = Vector3(0.55, 0.55, 0.45)
+			var moved := Vector3(0, 0, h.helping._slide.position.z) if h.helping._slide != null and (h.on_slide or pump) else Vector3.ZERO
+			held = Rig.on_slide(h.side, h.helping.global_transform, s.slide + moved) if job == SLIDE else Rig.on_fore(h.side, h.helping.global_transform, s.fore + moved)
+		elif h.full(): curl = Vector3(0.7, 0.75, 0.6)
+
+		# Contact comes and goes many times a second, so the palm eases down and up again instead of flicking.
+		if h.touching and not h.full():
+			h.touched_at = war.now
+			h.up = h.normal if h.flat < 0.05 else h.up.lerp(h.normal, 1.0 - exp(-25.0 * dt)).normalized()
+		h.flat = move_toward(h.flat, 1.0 if war.now < h.touched_at + 0.08 and not h.full() else 0.0, dt * 7.5)
+		var flat := smoothstep(0.0, 1.0, h.flat)
+		if held.is_empty():
+			var look := Rig.palm(aim * Vector3.FORWARD, aim * (out + Vector3.UP * 0.6)).get_rotation_quaternion()
+			if flat > 0.0: look = look.slerp(Rig.palm(_flat_fingers(i, h.up), h.up).get_rotation_quaternion(), flat)
+			# The ball that touches things is thicker than the hand, so the palm comes down to meet them.
+			held = [h.ball - h.up * (HAND_RADIUS - 0.012) * flat + look * Vector3(0, 0, 0.06), Basis(look)]
+			curl *= 1.0 - flat
+		h.curl = h.curl.lerp(curl, 1.0 - exp(-20.0 * dt))
+		_rig.curl(h.side, h.curl.x, h.curl.y, h.curl.z)
+		_rig.move(h.side, job, into * held[0], into.basis * held[1], dt)
+		h.blood = maxf(0.0, h.blood - dt * 0.012)
+	_rig.bloody(hands[0].blood, hands[1].blood)
+
+	var head := camera.global_transform
 	# The mirrors are really a second animal standing behind them.
 	var glass := Lobby.MIRROR if war.in_lobby else Land.MIRROR
 	var spot := head.origin - glass

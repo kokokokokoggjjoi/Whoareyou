@@ -8,11 +8,15 @@ const SMOKES := 150
 const FIRES := 200
 const MARKS := 90
 const SHADOWS := 24
+const GUSHES := 260
+## Pictures of blood in the air.
+enum { BURST, BURST_B, DROPS, DROP }
 
 const FLY := "
 uniform sampler2D sheet : source_color, repeat_disable, filter_linear_mipmap;
 uniform float now;
 uniform vec3 tint = vec3(1.0);
+uniform vec2 grid = vec2(3.0, 2.0);
 varying vec4 paint;
 // The instance's matrix isn't a real one: it holds speed, sizes, gravity, birth, life and drag.
 void vertex() {
@@ -39,7 +43,7 @@ void vertex() {
 	VERTEX = eye;
 	NORMAL = vec3(0.0, 0.0, 1.0);
 	float cell = floor(INSTANCE_CUSTOM.x + 0.5);
-	UV = (vec2(mod(cell, 3.0), floor(cell / 3.0)) + mix(vec2(0.01), vec2(0.99), UV)) / vec2(3.0, 2.0);
+	UV = (vec2(mod(cell, grid.x), floor(cell / grid.x)) + mix(vec2(0.01), vec2(0.99), UV)) / grid;
 	paint = COLOR;
 	paint.a *= min(1.0, (1.0 - t) * 1.6) * smoothstep(0.0, 0.04, t + 0.03);
 	paint.a *= smoothstep(0.1, 0.5, -eye.z);      // don't fill your eyes with it
@@ -72,6 +76,7 @@ var _now := 0.0
 var _smoke: MultiMesh
 var _fire: MultiMesh
 var _marks: MultiMesh
+var _blood: MultiMesh
 var _shadows: MultiMesh
 var _count := {}
 var _looks: Array[ShaderMaterial] = []
@@ -83,6 +88,7 @@ var _word := 0
 func _init(w: War) -> void:
 	war = w
 	_smoke = _many(SMOKE, SMOKES, 2)
+	_blood = _many(SMOKE, GUSHES, 1, "Splash", Vector2(2, 2))
 	_fire = _many(FIRE, FIRES, 3)
 	_marks = _many(FLAT, MARKS, -2)
 	_shadows = _many(FLAT, SHADOWS, -1)
@@ -107,7 +113,7 @@ func _init(w: War) -> void:
 		add_child(label)
 		_words.append(label)
 
-func _many(code: String, count: int, order: int) -> MultiMesh:
+func _many(code: String, count: int, order: int, sheet := "Puffs", grid := Vector2(3, 2)) -> MultiMesh:
 	var m := MultiMesh.new()
 	m.transform_format = MultiMesh.TRANSFORM_3D
 	m.use_colors = true
@@ -123,7 +129,8 @@ func _many(code: String, count: int, order: int) -> MultiMesh:
 	var look := ShaderMaterial.new()
 	look.shader = Shader.new()
 	look.shader.code = code
-	look.set_shader_parameter("sheet", load("res://assets/Puffs.png"))
+	look.set_shader_parameter("sheet", load("res://assets/%s.png" % sheet))
+	if code != FLAT: look.set_shader_parameter("grid", grid)
 	look.render_priority = order
 	if code != FLAT: _looks.append(look)
 	var node := MultiMeshInstance3D.new()
@@ -150,6 +157,10 @@ func smoke(at: Vector3, v: Vector3, from: float, to: float, life: float, color :
 
 func fire(cell: int, color: Color, at: Vector3, v: Vector3, from: float, to: float, life: float, drag := 0.0, fall := 0.0, long := 0.0) -> void:
 	_put(_fire, cell, color, at, v, from, to, life, drag, fall, long, randf_range(-2, 2))
+
+## Blood in the air. A "long" one is stretched along its path.
+func gush(cell: int, color: Color, at: Vector3, v: Vector3, from: float, to: float, life: float, drag := 0.0, fall := 9.81, long := 0.0) -> void:
+	_put(_blood, cell, color, at, v, from, to, life, drag, fall, long, 0.0)
 
 func sparks(at: Vector3, way: Vector3, count: int, speed: float, color := Color(1, 0.75, 0.3)) -> void:
 	for i in count:
@@ -249,7 +260,7 @@ func say(text: String, at: Vector3, color := Color.WHITE, size := 1.0, seconds :
 	label.visible = true
 
 func clear() -> void:
-	for m: MultiMesh in [_smoke, _fire, _marks]:
+	for m: MultiMesh in [_smoke, _fire, _marks, _blood]:
 		for i in m.instance_count:
 			m.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -60, 0)))
 

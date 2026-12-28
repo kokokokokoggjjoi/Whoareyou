@@ -200,3 +200,13 @@ for v in range(2):
     s = 4.5; t = T(s); x = low(noise(s), 160 + 60 * v) * (0.4 + 0.6 * np.abs(even(wander(s, 5)))) * np.exp(-t * 0.8) * np.minimum(1, t * 8)
     save(f'thunder_{v}', field(np.tanh(add(x, band(noise(0.4), 200, 3000) * decay(0.4, 9), 0.02, 0.5) * 2), 2.0), 0.9)
 print(len(os.listdir(OUT)), 'files')
+
+# --- Insides. At the end, so the random numbers behind every sound above stay the same.
+for v in range(3):
+    t = T(0.22); bubbles = np.zeros(len(t))
+    for _ in range(9):
+        a = rng.uniform(0.0, 0.14); f = rng.uniform(260, 900); g = T(0.05)
+        bubbles = add(bubbles, np.sin(2 * np.pi * (f + 2600 * g) * g) * np.exp(-g * 90), a, rng.uniform(0.2, 0.6))
+    save(f'squish_{v}', mix(low(noise(0.12), 420 + 60 * v) * decay(0.12, 34) * 2.6, (band(noise(0.2), 350, 1900) * decay(0.2, 22) * 0.7, 0.01), (bubbles[:len(t)], 0.0, 0.8)), 0.7)
+    snap = mix(*[(high(noise(0.012), 900) * decay(0.012, 320), a, k) for a, k in ((0.0, 1.3), (0.018 + 0.004 * v, 0.9), (0.034, 0.6), (0.055, 0.35))])
+    save(f'crack_{v}', mix(snap, (modes((520 + 60 * v, 1240, 2300), 0.09, 60), 0.0, 0.7), (low(noise(0.1), 500) * decay(0.1, 40) * 1.6, 0.01), (band(noise(0.16), 300, 1700) * decay(0.16, 26) * 0.6, 0.03)), 0.8)

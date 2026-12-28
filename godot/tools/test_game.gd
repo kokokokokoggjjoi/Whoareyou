@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays the game without a headset: godot --headless --path . --script tools/test_game.gd
-## Add "-- lobby", "moving", "menu", "guns", "things", "battle", "flags" or "stand" to run one part.
+## Add "-- lobby", "moving", "menu", "guns", "things", "arms", "gore", "battle", "flags" or "stand" to run one part.
 
 const DT := 1.0 / 72.0
 var war: War
@@ -64,7 +64,7 @@ func glide(i: int, at: Callable, frames := 12) -> void:
 
 func _initialize() -> void:
 	var only := OS.get_cmdline_user_args()
-	var parts := {lobby = _lobby, moving = _moving, menu = _menu, guns = _guns, things = _things, battle = _battle, flags = _flags, stand = _stand}
+	var parts := {lobby = _lobby, moving = _moving, menu = _menu, guns = _guns, things = _things, arms = _arms, gore = _gore, battle = _battle, flags = _flags, stand = _stand}
 	Record.path = "user://test_%s.cfg" % "_".join(only)
 	if FileAccess.file_exists(Record.path): DirAccess.remove_absolute(Record.path)
 	seed(5)
@@ -124,7 +124,7 @@ func _lobby() -> void:
 
 	# Teams.
 	push("WHITE")
-	check(p.team == 1 and war.in_lobby and p._rig._meshes[0].get_surface_override_material(0) == Rig.material("Ape_Fur_White"), "pushing WHITE puts you on the white team")
+	check(p.team == 1 and war.in_lobby and p._rig._skins[0].get_shader_parameter("skin") == load("res://assets/Ape_Fur_White.png"), "pushing WHITE puts you on the white team")
 	check(bots(0).size() == 5 and bots(1).size() == 4 and bots().all(func(b: Bot) -> bool: return not b.alive()), "teams stay even, and nobody turns up early")
 	push("BLACK", 0)
 	check(p.team == 0, "either hand can push BLACK")
@@ -280,7 +280,7 @@ func _menu() -> void:
 	check(p.team == 1 and war.menu.visible, "menu changes team")
 	check(war.menu.global_position.distance_to(p.head_at()) < 2.0, "and the menu comes with you")
 	check(bots(0).size() == 5 and bots(1).size() == 4, "teams stay even")
-	check(p._rig._meshes[0].get_surface_override_material(0) == Rig.material("Ape_Fur_White"), "your fur turns white")
+	check(p._rig._skins[0].get_shader_parameter("skin") == load("res://assets/Ape_Fur_White.png"), "your fur turns white")
 	click("TEAM SIZE")
 	check(war.soldiers.size() == 12, "menu changes team size")
 	for i in 6: click("TEAM SIZE")
@@ -599,6 +599,190 @@ func _things() -> void:
 	war.record.write()
 	var again := Record.new(); again.read()
 	check(again.xp == 1600 and again.totals.kills > 0, "and are saved")
+
+## The biggest change in a frame of a hand's place, a hand's turn and an elbow, all seen from the body.
+class Smooth:
+	var place := 0.0
+	var turn := 0.0
+	var elbow := 0.0
+	var gap := 0.0          # between where the hand should be and where it's drawn
+	var _last := {}
+	func see(r: Rig) -> void:
+		for side: String in ["L", "R"]:
+			var a: Rig.Arm = r.arms[side]
+			var now := [r.joint("Hand." + side), r._skeleton.get_bone_pose_rotation(a.bones[2]), r.joint("Forearm." + side)]
+			if _last.has(side):
+				place = maxf(place, now[0].distance_to(_last[side][0]))
+				turn = maxf(turn, rad_to_deg(now[1].angle_to(_last[side][1])))
+				elbow = maxf(elbow, now[2].distance_to(_last[side][2]) - now[0].distance_to(_last[side][0]))
+			_last[side] = now
+
+func _arms() -> void:
+	var p := war.player
+	_range()
+	var r := p.model()
+	var hand := func(i: int) -> Vector3: return r.to_global(r.joint("Hand." + p.hands[i].side))
+	# Lying on the ground, pushing gently with both hands.
+	for i in 2: p.hands[i].controller.basis = Basis(Vector3.RIGHT, -0.6)
+	step(140, func(k: int) -> void: hands(Vector3(-0.28, 0.7 - minf(k, 90) * 0.0035, -0.3), Vector3(0.28, 0.7 - minf(k, 90) * 0.0035, -0.3)))
+	var back: Vector3 = (r._skeleton.global_basis * Basis(r._skeleton.get_bone_pose_rotation(r.arms.L.bones[2])) * r.arms.L.palm.inverse()).y
+	var down := func(i: int) -> float: return p.hands[i].ball.y - war.ground_at(p.hands[i].ball + Vector3.UP * 0.3) - Player.HAND_RADIUS
+	check(p.hands[0].touched_at > war.now - 0.1 and down.call(0) < 0.02 and down.call(1) < 0.03, "both hands rest on the ground")
+	check(back.dot(p.hands[0].normal) > 0.95, "palm down (%.2f)" % back.dot(p.hands[0].normal))
+	check(hand.call(0).distance_to(p.hands[0].ball) < 0.1 and hand.call(1).distance_to(p.hands[1].ball) < 0.1, "the hands you see are where your hands are")
+	# Running on them.
+	var s := Smooth.new()
+	var pop := 0.0
+	var was := p.head_at()
+	var from := was
+	for k in 72 * 4:
+		var a := [k / 72.0 * TAU * 1.1, k / 72.0 * TAU * 1.1 + PI]
+		hands(Vector3(-0.28, 0.42 + 0.22 * sin(a[0]), -0.1 - 0.42 * cos(a[0])), Vector3(0.28, 0.42 + 0.22 * sin(a[1]), -0.1 - 0.42 * cos(a[1])))
+		step(1)
+		if k > 20: s.see(r); pop = maxf(pop, p.head_at().distance_to(was))
+		was = p.head_at()
+	check(was.distance_to(from) > 2.0, "arms carry you along (%.1f m)" % was.distance_to(from))
+	check(pop < Player.MOST_PUSH * DT + 0.03, "without throwing you about (%.2f m a frame at most)" % pop)
+	check(s.turn < 40.0 and s.elbow < 0.1, "hands and elbows don't flick while you run (%d degrees, %.2f m)" % [s.turn, s.elbow])
+	# Everywhere an arm can go, and further.
+	_range()
+	s = Smooth.new()
+	for k in 72 * 6:
+		var t := k / 72.0
+		for i in 2:
+			var x := -1.0 if i == 0 else 1.0
+			p.hands[i].controller.basis = Basis.from_euler(Vector3(sin(t * 2.3) * 1.2, sin(t * 1.9 + i) * 0.9, sin(t * 1.1) * 1.3))
+			p.hands[i].controller.position = p.camera.position + Vector3(x * (0.35 + 0.4 * sin(t * 2.1 + i)), 0.2 + 0.7 * sin(t * 1.7), -0.45 + 0.6 * sin(t * 1.3 + i * 2.0))
+		step(1)
+		s.see(r)
+		for i in 2: if not p.hands[i].touching and k > 20: s.gap = maxf(s.gap, hand.call(i).distance_to(p.hands[i].ball))
+	check(s.turn < 40.0 and s.elbow < 0.1, "nor when you wave them everywhere (%d degrees, %.2f m)" % [s.turn, s.elbow])
+	check(s.gap < 0.1, "and they never come off your real hands (%.2f m)" % s.gap)
+	# A snap turn takes the whole body along.
+	hands(Vector3(-0.3, 0.9, -0.3), Vector3(0.3, 0.9, -0.3))
+	step(90)
+	var wrist := r.joint("Hand.R")
+	p.fake["right_stick"] = 1.0; step(1); p.fake["right_stick"] = 0.0
+	check(r.joint("Hand.R").distance_to(wrist) < 0.02, "a snap turn leaves your arms where they were on your body")
+	step(30)
+	# Holding a rifle in both hands.
+	var g := Gun.new(Guns.AR)
+	p._hold(p.hands[1], g)
+	p.fake["right_grip"] = 1.0
+	glide(1, front(Vector3(0.12, -0.18, -0.35)))
+	glide(0, func() -> Vector3: return g.to_global(g.stats.fore))
+	grip(0, true)
+	step(40)
+	check(p.hands[0].helping == g and hand.call(1).distance_to(g.global_position) < 0.1 and hand.call(0).distance_to(g.to_global(g.stats.fore)) < 0.12, "your drawn hands are on the rifle, not beside it")
+	check(r.arms.R.curl[1] > 0.7 and r.arms.L.curl[0] > 0.4, "with the fingers closed")
+	p.fake["left_grip"] = 0.0; p.fake["right_grip"] = 0.0
+	step(2)
+	# The bots.
+	war.restart()
+	p._safe_until = INF
+	var seen := {}
+	var jumps := 0
+	var looks := 0
+	var worst := 0.0
+	var slid := []
+	for k in 72 * 14:
+		if k % 240 == 0: p.teleport(bots()[0].head_at() + Vector3(0, 5, 0), 0.0)
+		step(1)
+		for b: Bot in bots():
+			if not b.alive() or b.global_position.distance_to(p.head_at()) > 13.0 or b.model() == null:
+				seen.erase(b)
+				continue
+			var at := b.model().to_global(b.model().joint("Hand.L"))
+			if seen.has(b) and b.global_position.distance_to(seen[b][1]) < 0.3:
+				looks += 1
+				var far: float = at.distance_to(seen[b][0])
+				worst = maxf(worst, far)
+				jumps += int(far > 0.2)
+				if b.velocity.length() > 3.0 and b._down and seen[b][2] and b._running: slid.append(far * 72.0 / b.velocity.length())
+			seen[b] = [at, b.global_position, b._down]
+	check(looks > 500 and jumps <= looks / 300, "a bot's hands don't jump about (%d times in %d, %.2f m at most)" % [jumps, looks, worst])
+	slid.sort()
+	check(slid.size() > 30 and slid[slid.size() / 2] < 0.4, "when they run, the hand on the ground stays put (%.2f of their speed)" % (slid[slid.size() / 2] if slid else 9.0))
+
+func _gore() -> void:
+	var p := war.player
+	var foe := _range()
+	var gore := war.gore
+	var shot := func(damage: float, up: float, head := false, blast := false, how := "RIFLE") -> void:
+		_ready_foe(foe, 3.0)
+		foe.hurt(damage, p, foe.head_at() if head else foe.global_position + Vector3.UP * up, Vector3(0.1, 0, -1).normalized(), head, blast, how)
+	var stains := func(cells: Array) -> int:
+		return gore._puddles.filter(func(s: Array) -> bool: return s[2] in cells).size()
+	gore.clear()
+	shot.call(20.0, 0.45)
+	check(foe.alive() and foe.model()._hits[0].size() == 1, "a bullet leaves a hole in the fur")
+	step(72)
+	check(foe.model()._hits[0][0][2] > 0.05, "that bleeds down it")
+	check(gore._bodies.is_empty(), "but it's still up")
+	shot.call(200.0, 0.0, true)
+	foe.benched = true
+	check(gore._bodies.size() == 1 and gore._bodies[0].rig._torn.has("Head") and not gore._bodies[0].rig.head_mesh.visible, "a big headshot takes the head off")
+	var doll: Ragdoll = gore._bodies[0].doll
+	var high := doll.at[Ragdoll.CHEST].y
+	step(72 * 8)
+	var under := 9.0
+	var over := 0.0
+	for i in [Ragdoll.CHEST, Ragdoll.HIP, Ragdoll.EL, Ragdoll.ER]:
+		var h: float = doll.at[i].y - war.ground_at(doll.at[i] + Vector3.UP * 0.5)
+		under = minf(under, h)
+		over = maxf(over, h)
+	check(doll.asleep and doll.at[Ragdoll.CHEST].y < high - 0.15, "the body goes limp and comes to rest")
+	check(under > -0.02 and over < 0.4, "on the ground, not in it or over it (%.2f to %.2f m)" % [under, over])
+	var bones := 0.0
+	for l: Array in doll._links: bones = maxf(bones, absf(doll.at[l[0]].distance_to(doll.at[l[1]]) - l[2]))
+	check(bones < 0.03, "and in one piece (%.3f m stretch)" % bones)
+	check(stains.call(Gore.POOLS) >= 1 and stains.call(Gore.SPLATS + Gore.THROWN) >= 4, "in a pool, with blood thrown behind it (%d stains)" % stains.call(Gore.SPLATS + Gore.THROWN))
+	# Shooting someone who's already dead.
+	var holes: int = gore._bodies[0].rig._hits[0].size()
+	var chest := doll.at[Ragdoll.CHEST]
+	gore.shot(chest + Vector3(0, 1.5, 0.5), (Vector3(0, -1.5, -0.5)).normalized(), 5.0, 30.0)
+	check(gore._bodies[0].rig._hits[0].size() == holes + 1 and not doll.asleep, "shooting a body marks it and moves it")
+	# Taking arms off.
+	var off := 0
+	for i in 12:
+		gore.clear()
+		shot.call(130.0, 0.4, false, false, "SHOTGUN")
+		if gore._bodies and not gore._bodies[0].rig._torn.is_empty():
+			off += 1
+			check(gore._gibs.any(func(x: Dictionary) -> bool: return x.big), "and the arm lands somewhere") if off == 1 else null
+			step(30)
+	check(off >= 4, "a shotgun up close often takes an arm off (%d of 12)" % off)
+	# A direct hit from a rocket.
+	gore.clear()
+	shot.call(130.0, 0.4, false, true, "RPG")
+	check(gore._bodies.is_empty() and gore._gibs.filter(func(x: Dictionary) -> bool: return x.big).size() >= 2 and gore._moving.size() > 20, "a rocket leaves only pieces (%d)" % (gore._gibs.size() + gore._moving.size()))
+	step(72 * 5)
+	check(gore._moving.size() < 4 and gore._gibs.all(func(x: Dictionary) -> bool: return x.rest or x.node.global_position.y < -5.0), "which all come to rest")
+	# Hands in blood.
+	gore.clear()
+	hands(Vector3(-0.28, 0.8, -0.3), Vector3(0.28, 0.8, -0.3))
+	step(90)
+	var ahead := p.head_at() + Vector3(-0.28, 0, -0.3)
+	var hit := war.ray(ahead, ahead + Vector3.DOWN * 2.0)
+	gore.stain(hit.position, hit.normal, 1.2, Gore.POOLS[0], 0.1)
+	for i in 4:
+		var to: Vector3 = hit.position + Vector3(-i * 0.25, 0, 0)
+		to.y = war.ground_at(to + Vector3.UP)
+		glide(0, func() -> Vector3: return to + Vector3.UP * 0.3, 14)
+		glide(0, func() -> Vector3: return to + Vector3.DOWN * 0.03, 14)
+		step(6)
+	check(p.hands[0].blood > 0.1 and p.hands[1].blood == 0.0, "putting a hand in blood gets it bloody")
+	check(stains.call([Gore.PRINT]) >= 1, "and it leaves prints where you put it next (%d)" % stains.call([Gore.PRINT]))
+	gore.clear()
+	check(stains.call(range(16)) == 0 and p.hands[0].blood == 0.0 and gore._gibs.is_empty(), "a new match starts clean")
+	# With gore off.
+	gore.on = false
+	shot.call(130.0, 0.4, false, true, "RPG")
+	shot.call(200.0, 0.0, true)
+	step(72 * 4)
+	check(gore._bodies.size() == 2 and gore._bodies.all(func(b: Gore.Body) -> bool: return b.rig._torn.is_empty() and not b.rig.hurt()), "with GORE off, bodies stay whole and clean")
+	check(stains.call(range(16)) == 0 and gore._moving.is_empty(), "and there's no blood at all")
+	gore.on = true
 
 ## Runs a whole match and watches it.
 func _watch(longest: int) -> Dictionary:

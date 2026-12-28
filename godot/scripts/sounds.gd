@@ -5,7 +5,7 @@ extends Node3D
 
 # How far each carries. Anything not listed is a small sound near your hands.
 const LOUD := {pistol = 9.0, smg = 9.0, ar = 11.0, mg = 13.0, shotgun = 13.0, sniper = 16.0, rpg = 14.0, boom = 22.0, incoming = 16.0,
-	whistle = 10.0, charge = 9.0, scream = 8.0, hoot = 7.0, hurt = 6.0, laugh = 6.0, ricochet = 5.0, metal = 5.0}
+	whistle = 10.0, charge = 9.0, scream = 8.0, hoot = 7.0, hurt = 6.0, laugh = 6.0, ricochet = 5.0, metal = 5.0, crack = 6.0, splat = 5.0}
 const LOOPS := ["wind", "front", "rain", "night"]
 const VOICES := 30
 
