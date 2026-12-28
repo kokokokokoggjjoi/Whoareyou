@@ -155,14 +155,19 @@ func open() -> void:
 	var ahead := -head.basis.z
 	ahead.y = 0
 	ahead = ahead.normalized() if ahead.length() > 0.01 else Vector3.FORWARD
-	var distance := DISTANCE
-	var hit := war.ray(head.origin, head.origin + ahead * (DISTANCE + 0.2))
-	if hit:     # don't put it inside a wall
-		distance = maxf(0.6, head.origin.distance_to(hit.position) - 0.2)
-	var at := head.origin + ahead * distance
-	# You may be sitting on the ground. Keep the bottom row above it.
-	at.y = maxf(at.y, war.ground_at(at) + ROW * DEEP / 2.0 + 0.25)
+	# If there's a wall in the way, bring it closer and make it smaller, so it looks the same.
+	var side := ahead.cross(Vector3.UP)
+	var room := 1.0
+	for x in [-1.0, 0.0, 1.0]:
+		for y in [-1.0, 0.0, 1.0]:
+			var way: Vector3 = ahead * DISTANCE + side * x * (WIDTH / 2.0 + 0.1) + Vector3.UP * y * (ROW * DEEP / 2.0 + 0.24)
+			var hit := war.ray(head.origin, head.origin + way)
+			if hit: room = minf(room, head.origin.distance_to(hit.position) / way.length() - 0.06)
+	room = maxf(room, 0.3)
+	var at := head.origin + ahead * DISTANCE * room
+	scale = Vector3.ONE
 	look_at_from_position(at, at + ahead)
+	scale = Vector3.ONE * room
 	war.paused = true
 	visible = true
 	_refresh()
@@ -211,7 +216,7 @@ func _refresh() -> void:
 
 ## Called every frame while open, with where the gun hand points.
 func point(from: Vector3, way: Vector3, clicked: bool, hand: int) -> void:
-	if absf(war.player.head_at().y - global_position.y) > 0.6: open()       # you were in mid-air when you opened it
+	if absf(war.player.head_at().y - global_position.y) > 0.15: open()       # you were in mid-air when you opened it
 	var a := to_local(from)
 	var b := global_basis.inverse() * way
 	var end := from + way * 3.0

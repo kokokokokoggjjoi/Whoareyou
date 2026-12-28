@@ -1,36 +1,49 @@
 # Monkey War
 
-A Gorilla Tag fan game: black monkeys against white monkeys in the trenches, 5 v 5, first team
-to 30 knockouts. You play on one team and bots fill the other nine places. Bots shoot from the
-fire steps until a whistle blows, then go over the top. Contains blood and gore, which the menu
-can turn off.
+A Gorilla Tag fan game: black monkeys against white monkeys in the trenches. You play on one
+team and bots fill the other places, up to 7 v 7. Contains blood and gore, which the menu can
+turn off.
 
 The game is in `godot/`. It was rebuilt in Godot 4.7.2 from `HLP.apk`, using that game's own
 models, map, textures and movement settings. It installs next to the original as its own app.
+
+## Modes
+
+- **Battle**: first team to the winning score. Bots shoot from the fire steps until a whistle
+  blows, then go over the top.
+- **Capture the flags**: stand by a flag to take it. Every flag you hold scores as time passes.
+- **Last stand**: a squad of four against waves of attackers. You have three lives.
 
 ## Controls
 
 | Button | Action |
 | --- | --- |
-| Grip (hold) | Grab a gun, magazine, slide or front grip. Let go to drop it |
-| Trigger | Shoot the gun in that hand, or click in the menu (right hand) |
+| Grip (hold) | Grab a gun, magazine, slide, front grip, grenade, banana or the machine gun |
+| Trigger | Shoot, pull a grenade's pin, or click in the menu |
 | A or B (right hand), X (left hand) | Drop the magazine of the gun in that hand |
 | Three lines (left controller), or Y | Menu |
 | Right stick | Turn |
 
-Your rifle is over your right shoulder, your pistol is on your right hip and fresh magazines
-are on your left hip. Let go of a gun at a free place on your body to put it away. Either hand
-can hold any gun.
+Run, jump and climb by pushing off things with your hands. Punches hurt too.
 
-To reload, drop the magazine, take a new one from your left hip, push it into the gun, then
-grab the slide (on the rifle, the handle at the back), pull it back and let go. For the RPG,
-push a rocket from your hip into the front of the tube.
+Your rifle is over your right shoulder, your pistol on your right hip, ammo on your left hip,
+grenades on your chest and a shovel on your lower back. "Gun hand" in the menu swaps the sides.
+Let go of a gun at a free place on your body to put it away, or anywhere else to drop it.
 
-Dead monkeys drop their guns, and spare guns lie on the tables in the back trench.
-Run, jump and climb by pushing off things with your hands.
+Reloading:
 
-The menu has: team, team size, bot difficulty, winning score, turning, grip (hold or tap), gore,
-back to base, restart and quit. The match is paused while it is open.
+- **Pistol, rifle, SMG**: drop the magazine, push a new one in, pull the slide back and let go.
+- **Sniper**: the same, and work the bolt after every shot. Hold the scope to your eye to use it.
+- **Shotgun**: push shells in underneath, two at a time, and pump it after every shot.
+- **RPG**: push a rocket into the front of the tube.
+
+Dead monkeys drop their guns. Spare guns, grenades and bananas (they heal you) lie on the tables
+in the back trench. Five knockouts without dying earns a red smoke canister, which calls down
+artillery where you throw it. Points raise your rank, and ranks unlock hats.
+
+The menu also has team, team size, bot difficulty, winning score, time of day, turning, dark edges
+when moving, gun hand, grip (hold or tap), volume, gore, hat and scores. The match is paused while
+it is open, and settings are saved.
 
 ## Changing things
 
@@ -39,6 +52,10 @@ back to base, restart and quit. The match is paused while it is open.
 - Movement: top of `godot/scripts/player.gd`
 - Trenches, craters and wire: top of `godot/tools/build_trenches.gd`, then run it
 - Gun models: `godot/tools/build_guns.gd`, then run it
+- Modes: `godot/scripts/modes.gd`
+- Ranks and hats: top of `godot/scripts/record.gd`
+- Sky, rain and times of day: `godot/scripts/weather.gd`
+- Sounds: `godot/tools/build_sounds.py`, then run it. Smoke and cloud pictures: `build_pictures.py`
 - Blood: `godot/scripts/gore.gd`
 - Ape textures: the `Ape_*` pictures in `godot/assets`
 
@@ -46,7 +63,8 @@ back to base, restart and quit. The match is paused while it is open.
 
 ```
 godot --headless --path godot --import
-godot --headless --path godot --script tools/test_game.gd
+godot --headless --path godot --script tools/test_game.gd              # everything, or for one part:
+godot --headless --path godot --script tools/test_game.gd -- battle    # moving menu guns things battle flags stand
 godot --headless --path godot --export-release Quest raw.apk
 python godot/tools/quest_apk.py raw.apk HLP.apk debug.keystore MonkeyWar.apk
 ```

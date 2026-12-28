@@ -261,8 +261,12 @@ func change_team() -> void:
 
 func spawn_point(team: int) -> Vector3:
 	var spots: Array = land.trenches.spawns[team]
-	var at: Vector3 = spots[(_next_spawn[team] * 5) % spots.size()]
-	_next_spawn[team] += 1
+	var at := Vector3.ZERO
+	for i in spots.size():       # there are 15, and steps of 7 reach them all
+		at = spots[(_next_spawn[team] * 7) % spots.size()]
+		_next_spawn[team] += 1
+		# Not on top of someone.
+		if soldiers.all(func(s: Soldier) -> bool: return not s.alive() or Vector2(s.head_at().x - at.x, s.head_at().z - at.z).length() > 1.3): break
 	return Vector3(at.x, ground_at(at), at.z)
 
 ## Somewhere on the fire step that no teammate has taken.

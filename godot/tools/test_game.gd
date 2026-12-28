@@ -78,6 +78,7 @@ func _initialize() -> void:
 		p.fake[b] = 0.0
 	p.fake["right_stick"] = 0.0
 	check(war.soldiers.size() == 10, "5 v 5")
+	check(war.soldiers.all(func(a: Soldier) -> bool: return war.soldiers.all(func(b: Soldier) -> bool: return a == b or a.head_at().distance_to(b.head_at()) > 0.9)), "nobody starts on top of anybody")
 	for part: String in parts:
 		if only.is_empty() or only.has(part): parts[part].call()
 	DirAccess.remove_absolute(Record.path)

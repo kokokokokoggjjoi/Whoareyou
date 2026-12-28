@@ -311,8 +311,8 @@ func _run(dt: float) -> void:
 	if turn:
 		_push = Vector3.ZERO
 		for other in war.soldiers:     # don't stand inside each other
-			if other == self or not other is Bot or other.health <= 0.0: continue
-			var away := global_position - other.global_position
+			if other == self or other.health <= 0.0: continue
+			var away := global_position - other.head_at()
 			away.y = 0
 			if away.length_squared() < 0.64:
 				_push += away.normalized() * 2.0 if away.length() > 0.01 else Vector3(randf() - 0.5, 0, randf() - 0.5)
