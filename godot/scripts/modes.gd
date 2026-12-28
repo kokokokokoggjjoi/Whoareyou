@@ -1,10 +1,11 @@
 class_name Modes
 extends Node3D
-## The three ways to play.
-## BATTLE: first team to so many kills. FLAGS: hold flags to score. LAST STAND: your squad against wave after wave.
+## The ways to play. The lobby offers the ones in OPEN: only war for now.
+## BATTLE: first team to so many kills. FLAGS: hold flags to score. STAND: your squad against wave after wave.
 
 enum { BATTLE, FLAGS, STAND }
-const NAMES := ["BATTLE", "CAPTURE THE FLAGS", "LAST STAND"]
+const NAMES := ["WAR", "CAPTURE THE FLAGS", "LAST STAND"]
+const OPEN := [BATTLE]     # add FLAGS or STAND here to put them on the lobby's board
 const NEAR := 3.2           # how close to a flag counts
 const TAKES := 5.0          # seconds for one monkey to take a flag
 const PAYS := 3.0           # seconds between points from a flag

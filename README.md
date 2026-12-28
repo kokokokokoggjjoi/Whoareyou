@@ -7,12 +7,22 @@ turn off.
 The game is in `godot/`. It was rebuilt in Godot 4.7.2 from `HLP.apk`, using that game's own
 models, map, textures and movement settings. It installs next to the original as its own app.
 
-## Modes
+## The lobby
 
-- **Battle**: first team to the winning score. Bots shoot from the fire steps until a whistle
-  blows, then go over the top.
-- **Capture the flags**: stand by a flag to take it. Every flag you hold scores as time passes.
-- **Last stand**: a squad of four against waves of attackers. You have three lives.
+You start in a hollow tree stump, and come back to it after every match. Push the buttons with
+your hands:
+
+- **GAMEMODES**: war is the only one for now. Push START, or go through the door marked TO THE WAR.
+- **PICK YOUR TEAM**: black or white.
+- **NEXT HAT**, beside the mirror: tries on the hats you've unlocked.
+
+Your rank and scores are on the wall. You can also climb out over the back wall and look around.
+
+In war, bots shoot from the fire steps until a whistle blows, then go over the top. The first team
+to the winning score wins.
+
+Two more gamemodes, capture the flags and last stand, are finished but switched off. To put them on
+the board, add `FLAGS` or `STAND` to `OPEN` at the top of `godot/scripts/modes.gd`.
 
 ## Controls
 
@@ -41,9 +51,9 @@ Dead monkeys drop their guns. Spare guns, grenades and bananas (they heal you) l
 in the back trench. Five knockouts without dying earns a red smoke canister, which calls down
 artillery where you throw it. Points raise your rank, and ranks unlock hats.
 
-The menu also has team, team size, bot difficulty, winning score, time of day, turning, dark edges
-when moving, gun hand, grip (hold or tap), volume, gore, hat and scores. The match is paused while
-it is open, and settings are saved.
+The menu also has back to lobby, team, team size, bot difficulty, winning score, time of day,
+turning, dark edges when moving, gun hand, grip (hold or tap), volume, gore, hat and scores. The
+match is paused while it is open, and settings are saved.
 
 ## Changing things
 
@@ -52,7 +62,8 @@ it is open, and settings are saved.
 - Movement: top of `godot/scripts/player.gd`
 - Trenches, craters and wire: top of `godot/tools/build_trenches.gd`, then run it
 - Gun models: `godot/tools/build_guns.gd`, then run it
-- Modes: `godot/scripts/modes.gd`
+- Gamemodes: `godot/scripts/modes.gd`
+- Lobby: `godot/scripts/lobby.gd`, and `godot/tools/build_lobby.gd` for the stump (then run it)
 - Ranks and hats: top of `godot/scripts/record.gd`
 - Sky, rain and times of day: `godot/scripts/weather.gd`
 - Sounds: `godot/tools/build_sounds.py`, then run it. Smoke and cloud pictures: `build_pictures.py`
@@ -64,7 +75,7 @@ it is open, and settings are saved.
 ```
 godot --headless --path godot --import
 godot --headless --path godot --script tools/test_game.gd              # everything, or for one part:
-godot --headless --path godot --script tools/test_game.gd -- battle    # moving menu guns things battle flags stand
+godot --headless --path godot --script tools/test_game.gd -- battle    # lobby moving menu guns things battle flags stand
 godot --headless --path godot --export-release Quest raw.apk
 python godot/tools/quest_apk.py raw.apk HLP.apk debug.keystore MonkeyWar.apk
 ```

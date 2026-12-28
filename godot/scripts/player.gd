@@ -284,7 +284,6 @@ void fragment() {
 	_rig.prepare()
 	_reflection.hat(war.record.settings.hat)
 	_rig.head_mesh.visible = false      # you'd be looking at the inside of it
-	spawn()
 
 func _shader(code: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -293,6 +292,13 @@ func _shader(code: String) -> ShaderMaterial:
 	return m
 
 func wear_hat(which: String) -> void: _reflection.hat(which)
+
+func next_hat() -> void:
+	var hats := war.record.hats()
+	var set_ := war.record.settings
+	set_.hat = hats[(hats.find(set_.hat) + 1) % hats.size()]
+	wear_hat(set_.hat)
+
 func main() -> int: return 0 if lefty else 1
 func head_at() -> Vector3: return camera.global_position
 func body_bottom() -> Vector3: return camera.global_position + Vector3.DOWN * 0.5
@@ -323,10 +329,26 @@ func join(t: int) -> void:
 	team = t
 	_rig.wear(t)
 	_reflection.wear(t)
-	spawn()
+	if not war.in_lobby: spawn()
+
+## In the lobby: nothing in your hands or on your belt.
+func rest() -> void:
+	teleport(Lobby.AT + Lobby.START, 0.0)
+	_dark = 1.0
+	_empty()
+	revive()
 
 func spawn() -> void:
 	go_to_base()
+	_empty()
+	slots[0].gun = _own(Gun.new(Guns.PISTOL))
+	slots[1].gun = _own(Gun.new(Guns.AR))
+	slots[3].gun = _own(Gun.new(Guns.SHOVEL))
+	_last_kind = Guns.AR
+	grenades = MOST_GRENADES
+	revive()
+
+func _empty() -> void:
 	for h in hands:
 		if h.gun != null: h.gun.queue_free()
 		if h.mag != null: h.mag.queue_free()
@@ -340,14 +362,8 @@ func spawn() -> void:
 	for s in slots:
 		if s.gun != null: s.gun.queue_free()
 		s.gun = null
-	slots[0].gun = _own(Gun.new(Guns.PISTOL))
-	slots[1].gun = _own(Gun.new(Guns.AR))
-	slots[3].gun = _own(Gun.new(Guns.SHOVEL))
-	_last_kind = Guns.AR
-	grenades = MOST_GRENADES
 	streak = 0
 	_red = 0.0
-	revive()
 
 ## Between waves: healed, grenades back, and sometimes a call to the big guns.
 func resupply(signal_too: bool) -> void:
@@ -609,7 +625,9 @@ func tick(dt: float) -> void:
 		if not alive() and war.playing and war.now > died_at + RESPAWN:
 			spawn()
 		heal(dt)
-		if alive():
+		if war.in_lobby:
+			_tips()
+		elif alive():
 			for i in 2: _grips(i)
 			for i in 2: _work(i)
 			_place()
@@ -625,7 +643,7 @@ func _aim(h: int) -> Basis:
 ## The next tip, once you've done what the last one said.
 func _tips() -> void:
 	var at: int = war.record.settings.tips
-	if at >= TIPS.size(): return
+	if at >= TIPS.size() or (war.in_lobby and at > 0): return
 	_went += minf(head_at().distance_to(_was_head), 0.2)
 	_was_head = head_at()
 	var g: Gun = hands[0].gun if hands[0].gun != null else hands[1].gun
@@ -645,7 +663,7 @@ var _done := {}
 
 func _tip() -> String:
 	var at: int = war.record.settings.tips
-	if at >= TIPS.size(): return ""
+	if at >= TIPS.size() or war.in_lobby: return ""
 	var words: String = TIPS[at]
 	return words % (["left", "right"][main()] if at == 1 else ["right", "left"][main()]) if "%s" in words else words
 
@@ -938,11 +956,11 @@ func _place() -> void:
 		if s.gun != null:
 			s.gun.global_transform = Transform3D(Basis(Vector3.UP, _facing) * s.look, _spot(s.at))
 	for k in 2:
-		_belt[k].visible = (grenades if k == 0 else canisters) > 0 and alive() and not war.menu.visible
+		_belt[k].visible = (grenades if k == 0 else canisters) > 0 and alive() and not war.menu.visible and not war.in_lobby
 		_belt[k].global_transform = Transform3D(Basis(Vector3.UP, _facing), _spot(GRENADES if k == 0 else SIGNAL))
 	var kind := _ammo_kind()
 	for k in _pouch.size():
-		_pouch[k].visible = k == kind and alive() and not war.menu.visible
+		_pouch[k].visible = k == kind and alive() and not war.menu.visible and not war.in_lobby
 		_pouch[k].global_transform = Transform3D(Basis(Vector3.UP, _facing) * Basis(Vector3.RIGHT, 1.2 if k == Guns.RPG else 0.0), _spot(POUCH))
 
 func _status(g: Gun, i: int) -> String:
@@ -983,12 +1001,13 @@ func _pose(dt: float) -> void:
 		var wrist := _rig.to_local(h.mount.handles() if h.mount != null else h.ball) - fingers * 0.07
 		_rig.reach(h.side, wrist, Vector3(out.x, -0.6, 0.5), fingers, back)
 
-	# The mirror on the arch is really a second animal standing behind it.
-	var spot := head.origin - Land.MIRROR
-	_reflection.visible = spot.x < 0.0 and spot.length() < 7.0
+	# The mirrors are really a second animal standing behind them.
+	var glass := Lobby.MIRROR if war.in_lobby else Land.MIRROR
+	var spot := head.origin - glass
+	_reflection.visible = spot.x < 0.0 and spot.length() < 7.0 and (not war.in_lobby or (spot.x > -2.5 and absf(spot.z) < 1.6))
 	if _reflection.visible:
 		_reflection.copy_from(_rig)
-		var flip := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3(2.0 * Land.MIRROR.x, 0, 0))
+		var flip := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3(2.0 * glass.x, 0, 0))
 		_reflection.global_transform = flip * _rig.global_transform
 
 func _show(dt: float) -> void:
@@ -1011,10 +1030,10 @@ func _show(dt: float) -> void:
 
 	var watch := hands[1 - main()]
 	var lift := 0.36 if watch.gun != null or watch.thing != null else 0.17
-	_wrist.visible = not open
+	_wrist.visible = not open and not war.in_lobby
 	_wrist.text = war.score_line()
 	_wrist.global_position = watch.ball + Vector3.UP * (lift + 0.03)
-	_bar.visible = not open
+	_bar.visible = not open and not war.in_lobby
 	_bar.global_position = watch.ball + Vector3.UP * lift
 	(_bar.material_override as ShaderMaterial).set_shader_parameter("full", health / MAX_HEALTH)
 

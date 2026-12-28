@@ -149,10 +149,16 @@ func choose(i: int) -> void:
 	_next_flare = war.now + 6.0
 	war.land.light(t.trees, t.lamps, t.rain)
 	war.effects.tint(t.fill.lerp(t.sun, 0.4) * clampf(t.fill_power + t.power * 0.5, 0.25, 1.05))
-	war.sounds.background(t.sound)
+	noise()
+
+## The background sounds. The front is far away from the lobby.
+func noise() -> void:
+	var levels: Dictionary = TIMES[which].sound.duplicate()
+	if war.in_lobby: levels.front *= 0.25
+	war.sounds.background(levels)
 
 func tick(dt: float) -> void:
-	_dome.global_position = war.player.camera.global_position * Vector3(1, 0, 1)
+	_dome.global_position = war.player.camera.global_position * Vector3(1, 0, 1) + Vector3.UP * (Lobby.AT.y if war.in_lobby else 0.0)
 	_flash = move_toward(_flash, 0.0, dt * (_flash * 6.0 + 0.4))
 	if war.now > _next_flash:       # guns on the horizon, or lightning
 		var storm := which == 3

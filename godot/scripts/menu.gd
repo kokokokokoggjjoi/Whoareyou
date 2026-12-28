@@ -30,7 +30,6 @@ func _init(w: War) -> void:
 	var set_ := war.record.settings
 	var p := war.player
 	_add(0, func() -> String: return "RESUME", close)
-	_add(0, func() -> String: return "MODE:  " + Modes.NAMES[set_.mode], func() -> void: war.set_mode((set_.mode + 1) % Modes.NAMES.size()))
 	_add(0, func() -> String: return "TEAM:  " + War.TEAMS[p.team], war.change_team)
 	_add(0, func() -> String: return "TEAM SIZE:  %d v %d" % [war.team_size, war.team_size] if set_.mode != Modes.STAND else "YOUR SQUAD:  4", _team_size)
 	_add(0, func() -> String: return "BOTS:  " + SKILLS[war.skill], func() -> void:
@@ -40,20 +39,21 @@ func _init(w: War) -> void:
 	_add(0, func() -> String: return "TIME:  " + Weather.NAMES[war.weather.which], func() -> void:
 		war.weather.choose((war.weather.which + 1) % Weather.NAMES.size())
 		set_.sky = war.weather.which)
-	_add(0, func() -> String: return "BACK TO BASE", func() -> void:
+	_add(0, func() -> String: return "START" if war.in_lobby else "RESTART MATCH", func() -> void:
+		if war.in_lobby: war.lobby.begin()
+		else: war.restart()
+		close())
+	_add(0, func() -> String: return "" if war.in_lobby else "BACK TO BASE", func() -> void:
 		p.go_to_base()
 		close())
-	_add(0, func() -> String: return "RESTART MATCH", func() -> void:
-		war.restart()
+	_add(0, func() -> String: return "" if war.in_lobby else "BACK TO LOBBY", func() -> void:
+		war.enter_lobby()
 		close())
 	_add(0, func() -> String: return "QUIT GAME", func() -> void:
 		war.record.write()
 		war.get_tree().quit())
 
-	_add(1, func() -> String: return "HAT:  " + Record.HATS.get(set_.hat, "NONE"), func() -> void:
-		var hats := war.record.hats()
-		set_.hat = hats[(hats.find(set_.hat) + 1) % hats.size()]
-		p.wear_hat(set_.hat))
+	_add(1, func() -> String: return "HAT:  " + Record.HATS.get(set_.hat, "NONE"), p.next_hat)
 	_add(1, func() -> String: return "TURNING:  " + ("SMOOTH" if p.smooth_turn else "SNAP"), func() -> void:
 		p.smooth_turn = not p.smooth_turn
 		set_.smooth = p.smooth_turn)
@@ -182,6 +182,7 @@ func _team_size() -> void:
 	war.team_size = war.team_size % War.MOST + 1
 	war.record.settings.team_size = war.team_size
 	war.fill_teams()
+	if war.in_lobby: return
 	for s in war.soldiers:
 		if s is Bot: s.spawn()
 
@@ -199,7 +200,7 @@ func _points() -> void:
 func _refresh() -> void:
 	_rank.text = war.record.rank_line()
 	for row in _rows:
-		var here: bool = row.page == page
+		var here: bool = row.page == page and row.label.call() != ""     # a row with nothing to say is hidden
 		row.box.visible = here
 		row.text.visible = here
 		if here:
@@ -224,7 +225,7 @@ func point(from: Vector3, way: Vector3, clicked: bool, hand: int) -> void:
 	_over = {}
 	if b.z < -0.01 and a.z > 0.0:
 		var spot := a - b * (a.z / b.z)
-		for row: Dictionary in _tabs + _rows.filter(func(r: Dictionary) -> bool: return r.page == page):
+		for row: Dictionary in _tabs + _rows.filter(func(r: Dictionary) -> bool: return r.page == page and r.box.visible):
 			if absf(spot.x - row.at.x) < row.size.x / 2.0 and absf(spot.y - row.at.y) < row.size.y / 2.0:
 				_over = row
 				end = to_global(spot)

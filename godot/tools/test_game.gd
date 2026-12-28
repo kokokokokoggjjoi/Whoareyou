@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays the game without a headset: godot --headless --path . --script tools/test_game.gd
-## Add "-- moving", "guns", "things", "battle", "flags" or "stand" to run one part.
+## Add "-- lobby", "moving", "menu", "guns", "things", "battle", "flags" or "stand" to run one part.
 
 const DT := 1.0 / 72.0
 var war: War
@@ -64,7 +64,7 @@ func glide(i: int, at: Callable, frames := 12) -> void:
 
 func _initialize() -> void:
 	var only := OS.get_cmdline_user_args()
-	var parts := {moving = _moving, menu = _menu, guns = _guns, things = _things, battle = _battle, flags = _flags, stand = _stand}
+	var parts := {lobby = _lobby, moving = _moving, menu = _menu, guns = _guns, things = _things, battle = _battle, flags = _flags, stand = _stand}
 	Record.path = "user://test_%s.cfg" % "_".join(only)
 	if FileAccess.file_exists(Record.path): DirAccess.remove_absolute(Record.path)
 	seed(5)
@@ -72,8 +72,11 @@ func _initialize() -> void:
 	root.add_child(war)
 	while not war.started: await process_frame
 	war.set_process(false)
-	war.restart()
 	var p := war.player
+	check(war.in_lobby and not war.playing and bots().all(func(b: Bot) -> bool: return not b.alive()), "the game starts in the lobby, with no fighting")
+	check(war.lobby.visible and not war.land.visible, "and the map is out of sight")
+	war.restart()
+	check(not war.in_lobby and war.land.visible and not war.lobby.visible, "a match takes you to the map")
 	for b in ["left_grip", "right_grip", "left_trigger", "right_trigger", "left_ax_button", "left_by_button", "right_ax_button", "right_by_button", "left_menu_button"]:
 		p.fake[b] = 0.0
 	p.fake["right_stick"] = 0.0
@@ -84,6 +87,120 @@ func _initialize() -> void:
 	DirAccess.remove_absolute(Record.path)
 	print("FAILED: %d" % bad if bad else "ALL PASSED")
 	quit(bad)
+
+## Stands in front of a lobby button and pushes it with one hand.
+func push(words: String, hand := 1, hold := 20) -> void:
+	for b in war.lobby._buttons:
+		if b.text != words: continue
+		var out: Vector3 = b.node.global_basis.z
+		var at: Vector3 = b.node.global_position
+		war.player.teleport(Vector3(at.x, Lobby.AT.y + 0.66, at.z) + out * 0.75, b.node.global_rotation.y)
+		for i in 2: put(i, at + out * 0.4 + Vector3.UP * 0.35)
+		step(3)
+		for f in 12:
+			put(hand, at + out * (0.4 - f * 0.035))
+			step(1)
+			if not war.in_lobby: return
+		step(hold)
+		if not war.in_lobby: return
+		for f in 10:
+			put(hand, at + out * (0.05 + f * 0.035))
+			step(1)
+		return
+	check(false, "the lobby has a button " + words)
+
+func _lobby() -> void:
+	var p := war.player
+	war.enter_lobby()
+	step(60)
+	check(p.head_at().distance_to(Lobby.AT + Lobby.START) < 0.3, "you stand in the middle of the stump")
+	check(p.slots.all(func(s: Player.Slot) -> bool: return s.gun == null) and not p._pouch.any(func(m: MeshInstance3D) -> bool: return m.visible), "with no guns or ammo")
+	hands(Vector3(-0.25, 0.4, -0.04), Vector3(0.25, 0.4, -0.04))
+	p.fake["left_grip"] = 1.0; p.fake["right_grip"] = 1.0; step(3)
+	check(not p.hands[0].full() and not p.hands[1].full(), "and grabbing at your belt gives you nothing")
+	p.fake["left_grip"] = 0.0; p.fake["right_grip"] = 0.0
+	var offered := war.lobby._buttons.filter(func(b: Dictionary) -> bool: return Modes.NAMES.has(b.text)).map(func(b: Dictionary) -> String: return b.text)
+	check(offered == ["WAR"], "the only gamemode on the board is war %s" % [offered])
+
+	# Teams.
+	push("WHITE")
+	check(p.team == 1 and war.in_lobby and p._rig._meshes[0].get_surface_override_material(0) == Rig.material("Ape_Fur_White"), "pushing WHITE puts you on the white team")
+	check(bots(0).size() == 5 and bots(1).size() == 4 and bots().all(func(b: Bot) -> bool: return not b.alive()), "teams stay even, and nobody turns up early")
+	push("BLACK", 0)
+	check(p.team == 0, "either hand can push BLACK")
+
+	# Hats and the mirror.
+	war.record.xp = 1600
+	war.record.settings.hat = "Tin"
+	push("NEXT HAT", 1, 150)
+	check(war.record.settings.hat == "Spike", "one push is one hat, however long you hold it")
+	p.teleport(Lobby.AT + Vector3(1.4, 0.7, 0), -PI / 2)
+	step(10)
+	check(p._reflection.visible and p._reflection.global_position.x > Lobby.MIRROR.x, "you can see yourself in the mirror")
+	war.lobby._write()
+	check(war.lobby._rank.text.contains("CORPORAL"), "your rank is on the wall")
+
+	# Throw yourself at every wall: the only ways out are the door and over the top.
+	var leaks := []
+	hands(Vector3(-0.2, 1.1, 0.35), Vector3(0.2, 1.1, 0.35))        # behind you, so they don't push any buttons
+	for k in 48:
+		if absf(k / 3.0 - 2.0) < 0.6: continue
+		var way := Lobby.side(k / 3.0).basis * Vector3.FORWARD
+		p.teleport(Lobby.AT + Vector3(0, 0.75, 0), Lobby.side(k / 3.0).basis.get_euler().y)
+		for f in 45:
+			p.velocity = way * 6.0
+			step(1)
+		var at := p.head_at() - Lobby.AT
+		if not war.in_lobby or Vector2(at.x, at.z).length() > 3.3 or at.y < 0.3: leaks.append([k / 3.0, at])
+		if not war.in_lobby: war.enter_lobby()
+	check(leaks.is_empty(), "no gaps in the walls or floor %s" % [leaks])
+
+	# Outside.
+	p.teleport(Lobby.AT + Vector3(-12, 3, 9), 0.0)
+	step(200)
+	check(war.in_lobby and p.head_at().y > Lobby.AT.y - 1.0, "you can wander about outside")
+	p.teleport(Lobby.AT + Vector3(-30, 12, 20), 0.0)
+	step(5)
+	check(p.head_at().distance_to(Lobby.AT + Lobby.START) < 0.5, "and you're brought back if you go too far")
+
+	# The menu in here.
+	press("left_menu_button")
+	var says := func() -> Array: return war.menu._rows.filter(func(r: Dictionary) -> bool: return r.box.visible).map(func(r: Dictionary) -> String: return r.text.text)
+	check(says.call().has("START") and not says.call().has("BACK TO LOBBY") and not says.call().has("BACK TO BASE"), "the menu has START instead of the match's buttons")
+	click("TEAM SIZE")
+	check(war.soldiers.size() == 12 and war.in_lobby and bots().all(func(b: Bot) -> bool: return not b.alive()), "team size can be set first")
+	click("START")
+	check(war.playing and not war.in_lobby and not war.menu.visible and bots().all(func(b: Bot) -> bool: return b.alive()), "and START begins the war")
+	press("left_menu_button")
+	click("BACK TO LOBBY")
+	check(war.in_lobby and not war.playing and not war.menu.visible, "the menu takes you back to the lobby")
+	check(war.loose.is_empty() and war.gore._bodies.is_empty(), "and the battlefield is cleared")
+
+	# The two ways to start.
+	push("WAR")
+	check(war.in_lobby and war.record.settings.mode == Modes.BATTLE, "pushing WAR picks it")
+	push("PUSH TO START")
+	step(2)
+	check(war.playing and not war.in_lobby and war.modes.which == Modes.BATTLE, "pushing START begins the war")
+	check(p.slots[0].gun != null and p.slots[1].gun != null and absf(p.head_at().y) < 8.0, "with your guns, in the trench")
+	step(72 * 5)
+	check(bots().any(func(b: Bot) -> bool: return b.global_position.distance_to(war.land.trenches.spawns[b.team][0]) > 3.0), "and the bots are on their way")
+	war.enter_lobby()
+	step(5)
+	p.teleport(Lobby.AT + Lobby.side(2) * Vector3(0, 0.66, -2.4), -PI / 4)
+	hands(Vector3(-0.2, 1.0, -0.1), Vector3(0.2, 1.0, -0.1))
+	for f in 60:
+		if not war.in_lobby: break
+		p.velocity = Lobby.side(2).basis * Vector3(0, 0, -4)
+		step(1)
+	check(war.playing and not war.in_lobby, "so does going through the door")
+
+	# Settings from the last version, which had more gamemodes.
+	war.record.settings.mode = Modes.STAND
+	war.record.write()
+	var old := Record.new()
+	old.read()
+	check(old.settings.mode == Modes.BATTLE, "an old save with another gamemode turns into war")
 
 func _moving() -> void:
 	var p := war.player
@@ -173,9 +290,6 @@ func _menu() -> void:
 	for i in 4:
 		click("TIME")
 		check(war.weather.which == (i + 1) % 4, "time of day: " + Weather.NAMES[war.weather.which])
-	click("MODE"); check(war.modes.which == Modes.FLAGS and war.modes.flags[0].node.visible, "menu starts capture the flags")
-	click("MODE"); check(war.modes.which == Modes.STAND and bots(p.team).size() == 3, "and last stand, with a squad of 4")
-	click("MODE"); check(war.modes.which == Modes.BATTLE and war.soldiers.size() == 10, "and back to battle")
 	click("SETTINGS")
 	click("TURNING"); check(p.smooth_turn, "menu changes turning"); click("TURNING")
 	click("GRIP"); check(p.sticky, "menu changes how grip works"); click("GRIP")
@@ -523,7 +637,7 @@ func _battle() -> void:
 	check(o.nest > 50, "the machine guns fire (%d frames)" % o.nest)
 	print("      ", war.table().replace("\n", ",  "))
 	step(72 * 11)
-	check(war.playing and war.scores[0] + war.scores[1] < 15, "a new match starts by itself")
+	check(war.in_lobby and war.player.alive(), "then you're back in the lobby")
 
 func _flags() -> void:
 	war.points_to_win = 10
@@ -575,4 +689,4 @@ func _stand() -> void:
 	check(not war.playing and war.banner.contains("OVERRUN"), "three lives, then it's over: " + war.banner)
 	check(war.record.totals.best_wave >= 5, "and the best wave is remembered")
 	step(72 * 11)
-	check(war.playing and war.modes.wave <= 1, "then it starts again")
+	check(war.in_lobby, "then you're back in the lobby")

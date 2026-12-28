@@ -93,6 +93,11 @@ void fragment() {
 var trenches: Dictionary = load("res://assets/Trenches.res").get_meta("trenches")
 
 var _looks: Array[ShaderMaterial] = []
+# The lobby is made of these too.
+var grass := _shader(GRASS, "grass", "res://assets/Plains_Grass.png")
+var wood := _shader(TIMBER, "grass", "res://assets/Plains_Grass.png")
+var pictures := _shader(PICTURES, "pictures", "res://assets/Plains_Trees.png")
+var lantern := _shader(LANTERN, "sheet", "res://assets/Puffs.png")
 
 func _ready() -> void:
 	var ground: Mesh = load("res://assets/TrenchGround.res")
@@ -101,9 +106,6 @@ func _ready() -> void:
 	var trees: Mesh = load("res://assets/TrenchPictures.res")
 	var stones: Mesh = load("res://assets/Solid_Stones.res")
 	var sign_: Mesh = load("res://assets/Solid_Sign.res")
-	var grass := _shader(GRASS, "grass", "res://assets/Plains_Grass.png")
-	var wood := _shader(TIMBER, "grass", "res://assets/Plains_Grass.png")
-	var pictures := _shader(PICTURES, "pictures", "res://assets/Plains_Trees.png")
 	var painted := Rig.material("Painted")
 
 	# One solid body for each material, so bullets and hands know what they've hit.
@@ -145,7 +147,7 @@ func _ready() -> void:
 		glows.set_instance_transform(i, Transform3D(Basis.IDENTITY, trenches.lamps[i / 9] + square))
 	var shine := MultiMeshInstance3D.new()
 	shine.multimesh = glows
-	shine.material_override = _shader(LANTERN, "sheet", "res://assets/Puffs.png")
+	shine.material_override = lantern
 	add_child(shine)
 	for s: Array in trenches.signs:
 		_words(s[1], s[0])

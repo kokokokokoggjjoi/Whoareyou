@@ -29,6 +29,8 @@ var record := Record.new()
 var loose: Array[Loose] = []
 var mounts: Array[Mount] = []
 var menu: Menu
+var lobby: Lobby
+var in_lobby := false
 var nav_map: RID
 var scores := [0, 0]
 var playing := true
@@ -95,14 +97,17 @@ func _ready() -> void:
 	add_child(player)
 	soldiers.append(player)
 	sounds.ears = player.camera
+	lobby = Lobby.new(self)
+	add_child(lobby)
 	menu = Menu.new(self)
 	add_child(menu)
 	weather = Weather.new(self)
 	add_child(weather)
 	weather.choose(clampi(record.settings.sky, 0, Weather.TIMES.size() - 1))
 	sounds.set_volume(record.settings.volume / 4.0)
+	modes.start(record.settings.mode)
 	fill_teams()
-	restart()
+	enter_lobby()
 	started = true
 
 # Until the headset is tracking we don't know which way you face, so line you up once it is.
@@ -110,7 +115,8 @@ func _headset_on() -> void:
 	await get_tree().create_timer(0.3).timeout
 	while not started:
 		await get_tree().process_frame
-	player.spawn()
+	if in_lobby: player.rest()
+	else: player.spawn()
 
 # The headset can stop the game at any time, so save as soon as it's put to one side.
 func _notification(what: int) -> void:
@@ -173,11 +179,12 @@ func _process(dt: float) -> void:
 				var action: Callable = _later[i][1]
 				_later.remove_at(i)
 				action.call()
-		_tidy(dt)
+		if not in_lobby: _tidy(dt)
 		gore.tick(dt)
 		effects.tick(dt)
 		for m in mounts: m.tick(dt)
 	player.tick(dt)
+	if in_lobby and not paused: lobby.tick(dt)
 	weather.tick(0.0 if paused else dt)
 	sounds.tick(dt, player.health if not paused else 0.0, now)
 	if fighting():
@@ -187,25 +194,33 @@ func _process(dt: float) -> void:
 		_fly(dt)
 		_orders()
 		modes.tick(dt)
-	elif not playing and not paused and now > _restart_at:
-		restart()
+	elif not playing and not paused and not in_lobby and now > _restart_at:
+		enter_lobby()
+
+## Away from the fighting: nobody else about, and no guns.
+func enter_lobby() -> void:
+	in_lobby = true
+	playing = false
+	_clear()
+	for s in soldiers:
+		if s is Bot: s.bench()
+	_change_place()
+	player.rest()
+	lobby.open()
+
+func _change_place() -> void:
+	lobby.visible = in_lobby
+	for n: Node3D in [land, modes, _board] + mounts: n.visible = not in_lobby
+	weather.noise()
 
 func restart() -> void:
-	scores = [0, 0]
-	banner = ""
-	feed.clear()
+	if in_lobby:
+		in_lobby = false
+		_change_place()
+	_clear()
 	playing = true
-	for r in _rockets:
-		r.node.queue_free()
-	_rockets.clear()
-	_later.clear()
-	for l in loose:
-		l.queue_free()
-	loose.clear()
 	for r in _racks:
 		r.empty_since = -INF
-	gore.clear()
-	effects.clear()
 	_next_charge = [now + randf_range(9, 14), now + randf_range(16, 22)]
 	modes.start(record.settings.mode)
 	for s in soldiers:
@@ -215,6 +230,20 @@ func restart() -> void:
 		else: s.spawn()
 	show_score()
 	sounds.tell("bugle_start", 0.45)
+
+func _clear() -> void:
+	scores = [0, 0]
+	banner = ""
+	feed.clear()
+	for r in _rockets:
+		r.node.queue_free()
+	_rockets.clear()
+	_later.clear()
+	for l in loose:
+		l.queue_free()
+	loose.clear()
+	gore.clear()
+	effects.clear()
 
 func add_point(team: int) -> void:
 	scores[team] += 1
@@ -254,6 +283,7 @@ func change_team() -> void:
 	player.team = 1 - from
 	fill_teams()
 	player.join(1 - from)
+	if in_lobby: return
 	for s in soldiers:
 		if s is Bot:
 			if modes.which == Modes.STAND and s.team != player.team: s.bench()

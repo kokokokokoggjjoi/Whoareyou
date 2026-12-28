@@ -21,6 +21,7 @@ func read() -> void:
 	for key: String in settings:
 		var value: Variant = file.get_value("settings", key, settings[key])
 		if typeof(value) == typeof(settings[key]): settings[key] = value
+	if not Modes.OPEN.has(settings.mode): settings.mode = Modes.OPEN[0]
 
 func write() -> void:
 	var file := ConfigFile.new()
