@@ -1,6 +1,6 @@
 class_name Soldier
 extends Node3D
-## Health and hit shapes shared by you and the bots.
+## Health, score and hit shapes shared by you and the bots.
 
 const MAX_HEALTH := 100.0
 const SPAWN_PROTECTION := 1.5
@@ -9,10 +9,16 @@ const HEAL_PER_SECOND := 15.0
 
 var war: War
 var team := 0
+var title := ""             # the name others see
 var health := 0.0
 var died_at := 0.0
+var kills := 0
+var deaths := 0
 var head_radius := 0.18
 var body_radius := 0.25
+var hit_from := Vector3.ZERO    # where the last thing that hurt us came from
+var killer := ""
+var shadow := 0             # which soft shadow on the ground is ours
 var _hurt_at := -100.0
 var _safe_until := 0.0
 
@@ -30,21 +36,27 @@ func heal(dt: float) -> void:
 	if alive() and war.now > _hurt_at + HEAL_DELAY:
 		health = minf(MAX_HEALTH, health + HEAL_PER_SECOND * dt)
 
-## "way" is the direction the bullet or blast was going.
-func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := false, blast := false) -> void:
+## "way" is the direction the bullet or blast was going. "how" is what did it. True if it did any harm.
+func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := false, blast := false, how := "") -> bool:
 	if not alive() or by.team == team or war.now < _safe_until or not war.fighting():
-		return
+		return false
 	health = maxf(0.0, health - damage)
 	_hurt_at = war.now
-	war.effects.play("hurt", head_at(), 0.8)
+	hit_from = at - way * 3.0
 	war.gore.wound(at, way, damage)
+	war.effects.play("flesh", at, 0.8)
 	if alive():
-		on_hurt()
-		return
-	died_at = war.now
-	on_died(way, head, blast)
-	war.add_point(by.team)
+		if randf() < 0.6: war.effects.play("hurt", head_at(), 0.7)
+		on_hurt(way)
+	else:
+		died_at = war.now
+		deaths += 1
+		by.kills += 1
+		killer = by.title
+		on_died(way, head, blast)
+	war.struck(by, self, at, damage, head, how)
+	return true
 
-func on_hurt() -> void: pass
+func on_hurt(_way: Vector3) -> void: pass
 func on_died(_way: Vector3, _head: bool, _blast: bool) -> void: pass
 func spawn() -> void: pass

@@ -135,6 +135,7 @@ func stain(at: Vector3, n: Vector3, size: float, grow := 0.0) -> void:
 ## A bullet or blast hurting someone.
 func wound(at: Vector3, way: Vector3, damage: float) -> void:
 	if not on: return
+	war.effects.smoke(at, way * 1.2, 0.06, 0.32, 0.35, Color(0.55, 0.02, 0.02, 0.5), 3.0, 1.0)
 	var hard := clampf(damage / 40.0, 0.4, 2.0)
 	spray(at, way, int(9 * hard), 3.5)
 	spray(at, -way, int(3 * hard), 1.5)
@@ -156,11 +157,11 @@ func clear() -> void:
 
 # --- Pieces
 
-func gib(node: Node3D, at: Transform3D, v: Vector3, big := false) -> void:
+func gib(node: Node3D, at: Transform3D, v: Vector3, big := false, wet := true) -> void:
 	add_child(node)
 	node.global_transform = at
 	var spin := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 9.0
-	_gibs.append({node = node, v = v, spin = spin, dies = war.now + (20.0 if big else 10.0), rest = false, bled = 0.0, big = big})
+	_gibs.append({node = node, v = v, spin = spin, dies = war.now + (20.0 if big else 10.0), rest = false, bled = 0.0, big = big, wet = wet})
 	if _gibs.size() > GIBS:
 		_gibs.pop_front().node.queue_free()
 
@@ -175,8 +176,12 @@ func chunks(at: Vector3, way: Vector3, count: int, speed: float) -> void:
 ## and a bullet to the head takes that off.
 func kill(body: Node3D, rig: Rig, way: Vector3, head: bool, blast: bool) -> void:
 	var neck := rig.global_position
+	var hat := rig.lose_hat()
+	if hat: gib(hat.node, hat.at, way * 2.0 + Vector3(randf_range(-1, 1), randf_range(2.5, 4), randf_range(-1, 1)) * (1.6 if blast else 1.0), false, false)
 	var parts: Array[String] = []
 	if on:
+		war.effects.play("splat", neck, 1.0 if blast or head else 0.6)
+		war.effects.smoke(neck, way * 1.5 + Vector3.UP * 0.4, 0.12, 0.9 if head or blast else 0.6, 0.6, Color(0.5, 0.02, 0.02, 0.55), 2.5, 1.0)
 		spray(neck, way + Vector3.UP * 0.5, 22, 4.0)
 		if blast:
 			parts = ["Head", "L", "R"]
@@ -203,7 +208,8 @@ func kill(body: Node3D, rig: Rig, way: Vector3, head: bool, blast: bool) -> void
 	var flat := Vector3(way.x, 0, way.z).normalized() if Vector2(way.x, way.z).length() > 0.05 else Vector3.BACK
 	var up := Basis(Vector3.UP.cross(flat).normalized(), deg_to_rad(84))
 	_bodies.append({node = body, rig = rig, from = body.global_basis, to = up * body.global_basis, age = 0.0, v = flat * (3.0 if blast else 0.9) + Vector3.UP * (3.0 if blast else 0.0),
-		dies = war.now + 25.0, landed = false, spurt = 0.0, open = not parts.is_empty()})
+		dies = war.now + 25.0, landed = false, spurt = 0.0, open = not parts.is_empty(), arms = {L = rig.hand_position("L"), R = rig.hand_position("R")},
+		flop = {L = Vector3(randf_range(-0.75, -0.3), randf_range(-0.5, 0.3), randf_range(-0.2, 0.35)), R = Vector3(randf_range(0.3, 0.75), randf_range(-0.5, 0.3), randf_range(-0.2, 0.35))}})
 	if _bodies.size() > BODIES:
 		_bodies.pop_front().node.queue_free()
 
@@ -213,7 +219,7 @@ func tick(dt: float) -> void:
 		d.v.y -= 9.81 * dt
 		var to: Vector3 = d.at + d.v * dt
 		# Checking every second frame is plenty for a drop.
-		var hit := war.ray(d.at, to + d.v * dt) if (i + Engine.get_process_frames()) % 2 == 0 else {}
+		var hit := war.ray(d.at, to + d.v * dt) if (i + war.frame) % 2 == 0 else {}
 		if hit or war.now > d.dies:
 			if hit and d.wet and d.size > 0.05:
 				stain(hit.position, hit.normal, d.size * randf_range(3.0, 7.0))
@@ -249,7 +255,7 @@ func _tumble(g: Dictionary, dt: float) -> void:
 	var at: Vector3 = g.node.global_position
 	var hit := war.ray(at, at + step + step.normalized() * 0.05)
 	if hit:
-		stain(hit.position, hit.normal, randf_range(0.25, 0.6) if g.big else randf_range(0.12, 0.3))
+		if g.wet: stain(hit.position, hit.normal, randf_range(0.25, 0.6) if g.big else randf_range(0.12, 0.3))
 		g.node.global_position = hit.position + hit.normal * 0.05
 		g.v = g.v.bounce(hit.normal) * 0.3
 		g.spin *= 0.4
@@ -277,6 +283,12 @@ func _fall(b: Dictionary, dt: float) -> void:
 	b.age += dt
 	var node: Node3D = b.node
 	var t := minf(b.age / 0.45, 1.0)
+	if t < 1.0:     # the arms go limp as it falls
+		for side: String in b.flop:
+			if not b.rig.has_arm(side): continue
+			var hand: Vector3 = b.arms[side].lerp(b.flop[side], t * t * (3.0 - 2.0 * t))
+			var out := Vector3(-1 if side == "L" else 1, 0, 0)
+			b.rig.reach(side, hand, Vector3(out.x, -0.4, 0.5), (hand - out * 0.14 + Vector3.UP * 0.2).normalized(), Vector3.BACK)
 	node.global_basis = Basis(b.from.get_rotation_quaternion().slerp(b.to.get_rotation_quaternion(), t * t))
 	if not b.landed:
 		b.v.y -= 9.81 * dt

@@ -8,6 +8,9 @@ const FINGERS := {
 	"L": ["010", "011", "012", "014", "015", "016", "018", "019"],
 }
 
+# Where a hat sits, from the neck.
+const HAT := Vector3(0, 0.03, 0.065)
+
 static var _materials := {}
 static var _pieces := {}
 static var _data := {}
@@ -18,6 +21,8 @@ var _skeleton: Skeleton3D
 var _meshes: Array[MeshInstance3D] = []
 var _rest: Array[Transform3D] = []
 var _head := -1
+var _hat: MeshInstance3D
+var _torn := {}
 
 func _init() -> void:
 	if _data.is_empty():
@@ -65,6 +70,26 @@ func wear(t: int) -> void:
 		node.set_surface_override_material(0, material("Ape_Fur_" + color))
 		node.set_surface_override_material(1, material(("Ape_Face_" if node == head_mesh else "Ape_Chest_") + color))
 
+## Puts on a hat, or takes it off with "".
+func hat(which: String) -> void:
+	if _hat == null:
+		var hook := BoneAttachment3D.new()
+		hook.bone_name = "Head"
+		_skeleton.add_child(hook)
+		_hat = MeshInstance3D.new()
+		_hat.transform = _rest[_head].affine_inverse() * Transform3D(Basis.IDENTITY, HAT)
+		hook.add_child(_hat)
+	_hat.mesh = load("res://assets/Hat_%s.res" % which) if which != "" else null
+
+## Takes the hat off and returns it, loose, or null.
+func lose_hat() -> Dictionary:
+	if _hat == null or _hat.mesh == null:
+		return {}
+	var node := MeshInstance3D.new()
+	node.mesh = _hat.mesh
+	_hat.mesh = null
+	return {node = node, at = _hat.global_transform.orthonormalized()}
+
 func turn_head(look: Basis) -> void:
 	var parent := _skeleton.get_bone_parent(_head)
 	_skeleton.set_bone_pose_rotation(_head, (_rest[parent].basis.inverse() * look * _rest[_head].basis).get_rotation_quaternion())
@@ -85,6 +110,8 @@ func release(side: String) -> void:
 		var b := _skeleton.find_bone("Bone." + number)
 		if b >= 0:
 			_skeleton.reset_bone_pose(b)
+
+func has_arm(side: String) -> bool: return not _torn.has(side)
 
 ## Two bones reaching for a point, with the elbow bending toward "elbow". Everything is in this rig's space.
 func reach(side: String, wrist: Vector3, elbow: Vector3, fingers: Vector3, back: Vector3) -> void:
@@ -125,6 +152,7 @@ func prepare() -> void:
 
 ## Takes off "Head", "L" or "R" (an arm) and returns it as a loose model and where it was.
 func tear_off(part: String) -> Dictionary:
+	_torn[part] = true
 	var bone := _head if part == "Head" else _skeleton.find_bone("UpperArm." + part)
 	var node := MeshInstance3D.new()
 	node.mesh = _piece(part, _rest[bone])

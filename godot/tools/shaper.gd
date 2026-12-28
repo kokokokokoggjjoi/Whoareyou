@@ -92,19 +92,46 @@ static func with_lods(mesh: ArrayMesh) -> ArrayMesh:
 	var maker := ImporterMesh.from_mesh(mesh)
 	maker.generate_lods(60, 25, [])
 	var made := maker.get_mesh()
-	var steps := []
-	for i in maker.get_surface_count(): steps.append(maker.get_surface_lod_count(i))
-	print("  simpler versions: ", steps)
 	return made
 
-func done(path: String, roughness := 0.5) -> ArrayMesh:
-	st.index()
-	var mesh := with_lods(st.commit())
+## Splits what's been built into squares, so only the ones in view are drawn.
+func done_in_squares(path: String, size: float, roughness := 0.5) -> void:
+	var a := st.commit_to_arrays()
+	var squares := {}
+	for i in range(0, a[Mesh.ARRAY_VERTEX].size(), 3):
+		var m: Vector3 = (a[Mesh.ARRAY_VERTEX][i] + a[Mesh.ARRAY_VERTEX][i + 1] + a[Mesh.ARRAY_VERTEX][i + 2]) / 3.0
+		var key := Vector2i(roundi(m.x / size), roundi(m.z / size))
+		if not squares.has(key):
+			squares[key] = SurfaceTool.new()
+			squares[key].begin(Mesh.PRIMITIVE_TRIANGLES)
+		for k in 3:
+			squares[key].set_color(a[Mesh.ARRAY_COLOR][i + k])
+			squares[key].set_normal(a[Mesh.ARRAY_NORMAL][i + k])
+			squares[key].add_vertex(a[Mesh.ARRAY_VERTEX][i + k])
+	var meshes: Array[ArrayMesh] = []
+	var count := 0
+	for key: Vector2i in squares:
+		squares[key].index()
+		var mesh := with_lods(squares[key].commit())
+		mesh.surface_set_material(0, _paint(roughness))
+		count += mesh.surface_get_array_index_len(0) / 3
+		meshes.append(mesh)
+	var out := Resource.new()
+	out.set_meta("meshes", meshes)
+	ResourceSaver.save(out, path, ResourceSaver.FLAG_COMPRESS)
+	print(path.get_file(), " triangles ", count, " in ", meshes.size(), " pieces")
+
+func _paint(roughness: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.vertex_color_is_srgb = true
 	m.roughness = roughness
-	mesh.surface_set_material(0, m)
+	return m
+
+func done(path: String, roughness := 0.5) -> ArrayMesh:
+	st.index()
+	var mesh := with_lods(st.commit())
+	mesh.surface_set_material(0, _paint(roughness))
 	ResourceSaver.save(mesh, path, ResourceSaver.FLAG_COMPRESS)
 	print(path.get_file(), " triangles ", mesh.surface_get_array_index_len(0) / 3)
 	return mesh

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays the game without a headset: godot --headless --path . --script tools/test_game.gd
-## Add "-- hands" or "-- battle" to run half of it.
+## Add "-- moving", "guns", "things", "battle", "flags" or "stand" to run one part.
 
 const DT := 1.0 / 72.0
 var war: War
@@ -25,13 +25,28 @@ func press(button: String) -> void:
 	war.player.fake[button] = 0.0
 	step(1)
 
-func click_row(i: int) -> void:
+## Points at the menu row or tab that starts with some words, and pulls the trigger.
+func click(words: String) -> void:
 	var p := war.player
-	var c := p.hands[1].controller
-	c.look_at(war.menu.to_global(Vector3(0.1, war.menu._row_y(i), 0)))
-	step(1)
-	c.look_at(war.menu.to_global(Vector3(0.1, war.menu._row_y(i), 0)))
-	press("right_trigger")
+	var c := p.hands[p.main()].controller
+	var found := false
+	step(50)        # you may still be dropping in
+	for i in 2:
+		for r: Dictionary in war.menu._tabs + war.menu._rows:
+			if r.text.text.begins_with(words) and (r.has("page_to") or r.page == war.menu.page):
+				c.look_at(c.global_position + war.menu.to_global(r.at + Vector3(0.1, 0, 0)) - p.hands[p.main()].ball)
+				found = true
+		step(1)
+	if not found: check(false, "menu has " + words)
+	press("right_trigger" if p.main() == 1 else "left_trigger")
+
+func bots(team := -1) -> Array:
+	return war.soldiers.filter(func(s: Soldier) -> bool: return s is Bot and (team < 0 or s.team == team))
+
+func nobody() -> void:
+	for b: Bot in bots():
+		if b.alive(): b.bench()
+		b.benched = true
 
 ## Puts a hand at a place in the world.
 func put(i: int, at: Vector3) -> void:
@@ -49,6 +64,9 @@ func glide(i: int, at: Callable, frames := 12) -> void:
 
 func _initialize() -> void:
 	var only := OS.get_cmdline_user_args()
+	var parts := {moving = _moving, menu = _menu, guns = _guns, things = _things, battle = _battle, flags = _flags, stand = _stand}
+	Record.path = "user://test_%s.cfg" % "_".join(only)
+	if FileAccess.file_exists(Record.path): DirAccess.remove_absolute(Record.path)
 	seed(5)
 	war = load("res://main.tscn").instantiate()
 	root.add_child(war)
@@ -60,8 +78,9 @@ func _initialize() -> void:
 		p.fake[b] = 0.0
 	p.fake["right_stick"] = 0.0
 	check(war.soldiers.size() == 10, "5 v 5")
-	if not only.has("battle"): _moving(); _menu(); _guns()
-	if not only.has("hands"): _battle()
+	for part: String in parts:
+		if only.is_empty() or only.has(part): parts[part].call()
+	DirAccess.remove_absolute(Record.path)
 	print("FAILED: %d" % bad if bad else "ALL PASSED")
 	quit(bad)
 
@@ -139,127 +158,179 @@ func _menu() -> void:
 	step(100)
 	press("left_menu_button")
 	check(war.menu.visible and war.paused, "three-lines button opens the menu and pauses")
-	click_row(1)
+	click("TEAM:")
 	check(p.team == 1 and war.menu.visible, "menu changes team")
-	var counts := [0, 0]
-	for s in war.soldiers: counts[s.team] += 1
-	check(counts == [5, 5], "teams stay even %s" % [counts])
+	check(war.menu.global_position.distance_to(p.head_at()) < 2.0, "and the menu comes with you")
+	check(bots(0).size() == 5 and bots(1).size() == 4, "teams stay even")
 	check(p._rig._meshes[0].get_surface_override_material(0) == Rig.material("Ape_Fur_White"), "your fur turns white")
-	press("left_menu_button"); press("left_menu_button")    # it moved with you to the other base
-	click_row(2)
-	check(war.soldiers.size() == 2, "menu changes team size")
-	for i in 4: click_row(2)
+	click("TEAM SIZE")
+	check(war.soldiers.size() == 12, "menu changes team size")
+	for i in 6: click("TEAM SIZE")
 	check(war.soldiers.size() == 10, "and back to 5 v 5")
-	click_row(3); check(war.skill == 2, "menu changes bot difficulty")
-	click_row(4); check(war.points_to_win == 50, "menu changes winning score")
-	click_row(5); check(p.smooth_turn, "menu changes turning"); click_row(5)
-	click_row(6); check(p.sticky, "menu changes how grip works"); click_row(6)
-	click_row(7); check(not war.gore.on, "menu turns gore off"); click_row(7)
+	click("BOTS"); check(war.skill == 2, "menu changes bot difficulty")
+	click("FIRST TO"); check(war.points_to_win == 50, "menu changes winning score")
+	for i in 4:
+		click("TIME")
+		check(war.weather.which == (i + 1) % 4, "time of day: " + Weather.NAMES[war.weather.which])
+	click("MODE"); check(war.modes.which == Modes.FLAGS and war.modes.flags[0].node.visible, "menu starts capture the flags")
+	click("MODE"); check(war.modes.which == Modes.STAND and bots(p.team).size() == 3, "and last stand, with a squad of 4")
+	click("MODE"); check(war.modes.which == Modes.BATTLE and war.soldiers.size() == 10, "and back to battle")
+	click("SETTINGS")
+	click("TURNING"); check(p.smooth_turn, "menu changes turning"); click("TURNING")
+	click("GRIP"); check(p.sticky, "menu changes how grip works"); click("GRIP")
+	click("GORE"); check(not war.gore.on, "menu turns gore off"); click("GORE")
 	check(war.gore.on, "and on again")
-	p.teleport(p.head_at() + Vector3(0, 6, 0), 0.0)
+	click("DARK"); check(not p.tunnel, "menu turns the dark edges off"); click("DARK")
+	click("VOLUME"); check(war.record.settings.volume == 4, "menu changes the volume")
+	click("HAT"); check(war.record.settings.hat == "", "menu changes your hat"); click("HAT")
+	var hip := p._spot(Player.POUCH)
+	click("GUN HAND")
+	check(p.lefty and p._spot(Player.POUCH).distance_to(hip) > 0.4, "left-handed swaps your belt round")
+	click("GUN HAND")
+	check(not p.lefty, "and the other hand can point to change it back")
+	click("SCORES")
+	check(war.menu._scores[0].visible and war.menu._scores[0].text.contains("YOU"), "scores page lists you")
+	click("PLAY")
+	p.teleport(Vector3(-20, 4, 33), 0.0)
+	step(100)
 	press("left_menu_button"); press("left_menu_button")
 	var high := p.head_at()
-	click_row(8)
+	click("BACK TO BASE")
 	check(p.head_at().distance_to(high) > 3.0 and not war.menu.visible, "menu takes you back to base")
 	press("left_menu_button")
-	click_row(0)
+	click("RESUME")
 	check(not war.menu.visible and not war.paused, "resume closes it")
+	var again := Record.new()
+	again.read()
+	check(again.settings.skill == 2 and again.settings.volume == 4 and again.settings.points == 50, "settings are saved")
+
+var easy := Vector3(0.25, -0.1, -0.35)
+func front(at: Vector3) -> Callable: return func() -> Vector3: return war.player.head_at() + war.player.camera.global_basis * at
+
+## An open place with one enemy standing still in front of you, and nobody else.
+func _range() -> Bot:
+	var p := war.player
+	p.spawn()
+	nobody()
+	hands(Vector3(-0.3, 0.9, -0.3), Vector3(0.3, 0.9, -0.3))
+	step(120)
+	p.teleport(Vector3(-20, war.ground_at(Vector3(-20, 3, 33)) + 0.9, 33), 0.0)
+	step(60)
+	return bots(1 - p.team)[0]
+
+func _ready_foe(foe: Bot, away := 6.0) -> void:
+	var p := war.player
+	foe.benched = false
+	foe.health = 100.0
+	foe._safe_until = 0.0
+	if foe._model == null: foe._build()
+	var ahead := p.head_at() + Vector3(0, 0, -away)
+	foe.global_position = Vector3(ahead.x, war.ground_at(ahead), ahead.z)
+	foe._walk = NavigationServer3D.map_get_closest_point(war.nav_map, foe.global_position)
+	foe._think_at = INF     # it doesn't move or duck
+	foe._post = foe._walk + Vector3(100, 0, 0); foe._path.clear(); foe.velocity = Vector3.ZERO; foe._floor = {}; foe.charging = false; foe._grenades = 0
+	foe.gun.eject(); foe.gun.chambered = false; foe._loaded_at = war.now + 1e6
+	p.health = 100.0
+	war.set("scores", [0, 0])
+
+func _shoot(g: Gun, foe: Bot) -> void:
+	var r := war.player.hands[1]
+	for i in 260:
+		if foe.alive(): r.controller.look_at(foe.chest() - Vector3.UP * g.stats.muzzle.y)
+		put(1, front(easy).call())
+		war.player.fake["right_trigger"] = 1.0 if g.stats.auto or i % 20 < 10 else 0.0
+		step(1)
+		if not foe.alive(): foe.benched = true      # stay dead until wanted
+		if not foe.alive() or (g.stats.manual and not g.chambered): break
+	war.player.fake["right_trigger"] = 0.0
+	step(1)
+
+## The left hand works the slide, bolt or pump there and back.
+func _rack(g: Gun) -> void:
+	glide(0, func() -> Vector3: return g.to_global(g.stats.slide + Vector3(0, 0, g.stats.pull if g.locked else 0.0)))
+	grip(0, true)
+	check(war.player.hands[0].on_slide and war.player.hands[0].helping == g, "%s: left hand takes the slide" % g.stats.name)
+	glide(0, func() -> Vector3: return g.global_transform * (g.stats.slide + Vector3(0, 0, g.stats.pull * 2.6 + 0.02)))
 
 func _guns() -> void:
 	var p := war.player
-	p.spawn()
-	for s in war.soldiers:
-		if s is Bot: s.health = 0.0; s.died_at = war.now + 1e6
-	hands(Vector3(-0.3, 0.9, -0.3), Vector3(0.3, 0.9, -0.3))
-	step(120)
+	var foe := _range()
 	var l := p.hands[0]
 	var r := p.hands[1]
-	check(p.slots[0].gun.kind == Guns.PISTOL and p.slots[1].gun.kind == Guns.AR, "you start with a pistol on your hip and a rifle on your back")
-	var foe: Bot = war.soldiers.filter(func(s: Soldier) -> bool: return s is Bot and s.team != p.team)[0]
-	# Somewhere open, with room to aim.
-	p.teleport(Vector3(-20, war.ground_at(Vector3(-20, 3, 33)) + 0.9, 33), 0.0)
-	step(60)
-	var easy := Vector3(0.25, -0.1, -0.35)
-	var front := func(at: Vector3) -> Callable: return func() -> Vector3: return p.head_at() + p.camera.global_basis * at
-	var ready := func() -> void:
-		foe.health = 100.0
-		foe._safe_until = 0.0
-		if foe._model == null: foe._build()
-		var ahead := p.head_at() + Vector3(0, 0, -6)
-		foe.global_position = Vector3(ahead.x, war.ground_at(ahead), ahead.z)
-		foe._walk = NavigationServer3D.map_get_closest_point(war.nav_map, foe.global_position)
-		foe._post = foe._walk; foe._path.clear(); foe.velocity = Vector3.ZERO
-		foe.gun.eject(); foe.gun.chambered = false; foe._loaded_at = war.now + 1e6
-		p.health = 100.0
-		war.set("scores", [0, 0])
-	var shoot := func(g: Gun) -> void:
-		for i in 200:
-			r.controller.look_at(foe.chest() - Vector3.UP * g.stats.muzzle.y)
-			put(1, front.call(easy).call())
-			p.fake["right_trigger"] = 1.0 if g.stats.auto or i % 20 < 10 else 0.0
-			step(1)
-			if not foe.alive(): break
-		p.fake["right_trigger"] = 0.0
-		step(1)
-
-	for which in [1, 0, 2]:
-		var kind: int = [Guns.PISTOL, Guns.AR, Guns.RPG][which]
+	check(p.slots[0].gun.kind == Guns.PISTOL and p.slots[1].gun.kind == Guns.AR and p.slots[3].gun.kind == Guns.SHOVEL, "you start with a pistol, a rifle and a shovel")
+	for kind: int in [Guns.AR, Guns.PISTOL, Guns.RPG, Guns.SMG, Guns.SHOTGUN, Guns.SNIPER]:
 		var title: String = Guns.STATS[kind].name
-		if kind == Guns.RPG:
-			war.drop_gun(Gun.new(Guns.RPG), Transform3D(Basis.IDENTITY, p.head_at() + Vector3(0.2, 0.1, -0.5)), Vector3.ZERO)
+		var slot: int = {Guns.AR: 1, Guns.PISTOL: 0}.get(kind, -1)
+		if slot < 0:
+			war.drop_gun(Gun.new(kind), Transform3D(Basis.IDENTITY, p.head_at() + Vector3(0.2, 0.1, -0.5)), Vector3.ZERO)
 			step(80)
 			var lying: Loose = war.loose[-1]
-			check(lying.resting and absf(lying.global_position.y - war.ground_at(lying.global_position)) < 0.1, "a dropped gun falls and lies on the ground")
+			check(lying.resting and absf(lying.global_position.y - war.ground_at(lying.global_position)) < 0.1, "%s: falls and lies on the ground" % title)
 			glide(1, func() -> Vector3: return lying.global_position + Vector3.UP * 0.06)
 		else:
-			glide(1, func() -> Vector3: return p._spot(p.slots[which].at))
+			glide(1, func() -> Vector3: return p._spot(p.slots[slot].at))
 		grip(1, true)
 		check(r.gun != null and r.gun.kind == kind, "%s: grip takes it" % title)
 		if r.gun == null: continue
-		glide(1, front.call(easy))
+		glide(1, front(easy))
 		var g := r.gun
-		ready.call()
-		shoot.call(g)
+		_ready_foe(foe, 4.0 if kind == Guns.SHOTGUN else 6.0)
+		_shoot(g, foe)
+		if g.stats.manual and foe.alive():
+			_rack(g); grip(0, false); _shoot(g, foe)
 		check(not foe.alive() and war.scores[p.team] == 1, "%s: knocks out a monkey and scores" % title)
 		check(war.gore._bodies.size() > 0 and war.gore._flying.size() > 5 and war.gore._bodies[-1].node.global_position.distance_to(foe.global_position) < 1.0, "%s: leaves a body and blood where it fell" % title)
 		if kind == Guns.RPG: check(war.gore._gibs.size() >= 8, "RPG: tears them apart (%d pieces)" % war.gore._gibs.size())
+		if g.stats.manual:
+			check(not g.ready_to_fire(), "%s: must be worked by hand after a shot" % title)
+			_rack(g)
+			glide(0, func() -> Vector3: return g.global_transform * g.stats.slide)
+			check(g.chambered, "%s: there and back loads the next one" % title)
+			grip(0, false)
 		# Empty it.
 		r.controller.rotation = Vector3.ZERO
-		for i in 800:
+		if g.stats.manual: g.mag = 0
+		for i in 900:
 			p.fake["right_trigger"] = 1.0 if g.stats.auto or i % 20 < 10 else 0.0
 			step(1)
 			if g.rounds() == 0: break
 		p.fake["right_trigger"] = 0.0
 		step(150)
 		check(g.rounds() == 0 and not g.ready_to_fire(), "%s: runs dry and does not reload itself" % title)
-		if g.has_slide():
-			check(g.locked, "%s: slide locks back" % title)
+		if g.stats.feed == "mag":
+			if not g.stats.manual: check(g.locked, "%s: slide locks back" % title)
 			var before := war.loose.size()
 			press("right_ax_button")
 			check(g.mag == Guns.NONE and war.loose.size() == before + 1, "%s: A drops the magazine" % title)
-		glide(0, func() -> Vector3: return p._spot(Player.POUCH))
-		grip(0, true)
-		check(l.mag != null and l.mag_kind == kind, "%s: fresh one from the left hip" % title)
-		glide(0, func() -> Vector3: return g.to_global(g.stats.seat))
-		check(g.mag == g.stats.mag and l.mag == null, "%s: pushes in" % title)
-		grip(0, false)
+		for again in 3 if g.stats.feed == "shells" else 1:
+			glide(0, func() -> Vector3: return p._spot(Player.POUCH))
+			grip(0, true)
+			check(l.mag != null and l.mag_kind == kind, "%s: fresh one from the left hip" % title)
+			glide(0, func() -> Vector3: return g.to_global(g.stats.seat))
+			step(1)
+			check(g.mag == (again * 2 + 2 if g.stats.feed == "shells" else g.stats.mag) and l.mag == null, "%s: pushes in (%d)" % [title, g.mag])
+			grip(0, false)
 		if g.has_slide():
 			check(not g.ready_to_fire(), "%s: won't fire until you pull the slide" % title)
-			glide(0, func() -> Vector3: return g.to_global(g.stats.slide + Vector3(0, 0, g.stats.pull)))
-			grip(0, true)
-			check(l.helping == g and l.on_slide, "%s: left hand takes the slide" % title)
-			glide(0, func() -> Vector3: return g.to_global(g.stats.slide + Vector3(0, 0, g.stats.pull * 2.6 + 0.02)))
+			_rack(g)
 			grip(0, false)
 			check(g.chambered and g.mag == g.stats.mag - 1, "%s: pulling it back and letting go loads a round" % title)
-			ready.call()
-			shoot.call(g)
-			check(not foe.alive(), "%s: shoots again" % title)
+			_ready_foe(foe, 4.0 if kind == Guns.SHOTGUN else 6.0)
+			_shoot(g, foe)
+			check(foe.health < 100.0, "%s: shoots again (%s left, %d rounds)" % [title, foe.health, g.rounds()])
+			if foe.alive(): foe.bench()
 		else:
 			check(g.ready_to_fire(), "RPG: ready to fire")
 		if kind == Guns.AR:
 			glide(0, func() -> Vector3: return g.to_global(g.stats.fore))
 			grip(0, true)
 			check(l.helping == g and not l.on_slide, "AR: left hand steadies the front")
+			g.climb = Vector2.ZERO
+			g.recoil(true)
+			var held := g.climb.y
+			g.climb = Vector2.ZERO
+			g.recoil(false)
+			check(held < g.climb.y * 0.75, "AR: and it kicks less")
 			grip(0, false)
 			glide(1, func() -> Vector3: return p._spot(p.slots[1].at))
 			grip(1, false)
@@ -267,55 +338,240 @@ func _guns() -> void:
 			glide(1, func() -> Vector3: return p._spot(p.slots[1].at))
 			grip(1, true)
 			check(r.gun == g, "AR: and comes out again")
-			glide(1, front.call(easy))
-			grip(1, false)
-			check(r.gun == null and war.loose.any(func(o: Loose) -> bool: return o.gun == g), "AR: letting go anywhere else drops it")
-		else:
-			glide(1, front.call(easy))
-			grip(1, false)
+		if kind == Guns.SNIPER:
+			glide(1, front(Vector3(0, -0.118, -0.27)))
+			check(p._scope.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "SNIPER: the scope works at your eye")
+			glide(1, front(easy))
+			check(p._scope.render_target_update_mode == SubViewport.UPDATE_DISABLED, "SNIPER: and costs nothing away from it")
+		glide(1, front(easy))
+		grip(1, false)
+		check(r.gun == null and war.loose.any(func(o: Loose) -> bool: return o.gun == g), "%s: letting go drops it" % title)
 		step(60)
+		for o in war.loose: if o.gun != null and o.on_rack < 0: o.dies = 0.0
+		step(2)
 	# Guns the dead leave behind, and the spares.
-	for o in war.loose: if o.gun != null and o.on_rack < 0: o.dies = 0.0
-	step(2)
-	ready.call()
+	_ready_foe(foe)
 	foe.hurt(500, p, foe.head_at(), Vector3.FORWARD, true)
 	step(100)
 	var left := war.loose.filter(func(o: Loose) -> bool: return o.gun != null and o.on_rack < 0)
 	check(left.size() == 1 and left[0].kind == foe.kind, "a dead monkey drops its gun")
 	var spares := war.loose.filter(func(o: Loose) -> bool: return o.on_rack >= 0)
-	check(spares.size() == 6, "spare guns lie on the tables")
+	check(spares.size() == 24, "spare guns, grenades and bananas lie on the tables (%d)" % spares.size())
 	war.take(spares[0])
+	spares[0].free()
 	step(72 * 16)
-	check(war.loose.filter(func(o: Loose) -> bool: return o.on_rack >= 0).size() == 6, "a taken spare is replaced")
+	check(war.loose.filter(func(o: Loose) -> bool: return o.on_rack >= 0).size() == 24, "a taken spare is replaced")
+
+func _things() -> void:
+	var p := war.player
+	var foe := _range()
+	var r := p.hands[1]
+	# Grenades.
+	var took := func(at: Vector3) -> void:
+		glide(1, func() -> Vector3: return p._spot(at))
+		grip(1, true)
+	took.call(Player.GRENADES)
+	check(r.thing != null and r.thing.what == "grenade" and p.grenades == 2, "a grenade comes off your chest")
+	grip(1, false)
+	check(p.grenades == 3, "and goes back if the pin is still in")
+	took.call(Player.GRENADES)
+	press("right_trigger")
+	check(r.thing.armed, "the trigger pulls the pin")
+	_ready_foe(foe, 7.0)
+	glide(1, front(Vector3(0.25, 0.1, 0.1)))
+	for f in 9:     # a throw
+		put(1, front(Vector3(0.25, 0.1 + sin(f / 8.0 * PI) * 0.12, 0.1 - f * 0.085)).call())
+		step(1)
 	p.fake["right_grip"] = 0.0
+	step(1)
+	var flying := war.loose.filter(func(o: Loose) -> bool: return o.armed)
+	check(flying.size() == 1 and flying[0].velocity.length() > 5.0, "it flies (%.1f m/s)" % (flying[0].velocity.length() if flying else 0.0))
+	step(230)
+	check(war.loose.all(func(o: Loose) -> bool: return not o.armed), "and goes off")
+	_ready_foe(foe, 4.0)
+	war.explode(foe.global_position + Vector3(1, 0.2, 0), 4.6, 130.0, p, "GRENADE")
+	check(not foe.alive() and p.health == 100.0, "a grenade beside a monkey kills it, but not you")
+	# Bots run from them.
+	_ready_foe(foe, 6.0)
+	var bomb := Loose.of_thing(war, "grenade")
+	bomb.by = p
+	war.drop(bomb, Transform3D(Basis.IDENTITY, foe.global_position + Vector3(0.8, 0.3, 0)), Vector3.ZERO)
+	bomb.pull_pin(); bomb.throw(Vector3.ZERO)
+	var from := foe.global_position
+	foe._think_at = 0.0
+	step(150)
+	check(foe.global_position.distance_to(from) > 2.0, "bots run from a grenade (%.1f m)" % foe.global_position.distance_to(from))
+	step(100)
+	# Bots throw them too.
+	_ready_foe(foe, 12.0)
+	foe._throw_at = war.now; foe._throw_to = p.head_at() + Vector3.DOWN * 0.5
+	var landed := [INF]
+	step(260, func(_i: int) -> void:
+		for o in war.loose:
+			if o.armed: landed[0] = o.global_position.distance_to(p.head_at()))
+	check(landed[0] < 5.0, "a bot's grenade lands near you (%.1f m)" % landed[0])
+	p.health = 100.0
+	# Bananas.
+	p.health = 30.0; p._hurt_at = war.now
+	var snack := Loose.of_thing(war, "banana")
+	war.drop(snack, Transform3D(Basis.IDENTITY, p.head_at() + Vector3(0.2, 0, -0.4)), Vector3.ZERO)
+	step(80)
+	glide(1, func() -> Vector3: return snack.global_position)
+	grip(1, true)
+	check(r.thing == snack, "bananas can be picked up")
+	glide(1, front(Vector3(0, -0.1, -0.1)))
+	step(2)
+	check(r.thing == null and p.health >= 90.0, "and eaten to heal")
+	grip(1, false)
+	# Hand to hand.
+	for with_shovel in [false, true]:
+		glide(1, front(easy))
+		if with_shovel:
+			took.call(p.slots[3].at)
+			check(r.gun != null and r.gun.kind == Guns.SHOVEL, "the shovel comes off your back")
+			r.controller.rotation = Vector3.ZERO
+		_ready_foe(foe, 1.15)
+		glide(1, front(Vector3(0.1, -0.1, -0.1)))
+		for f in 14:
+			put(1, front(Vector3(0.1 - f * 0.008, -0.15, -0.1 - f * 0.07)).call())
+			step(1)
+		check(foe.health < (30.0 if with_shovel else 90.0), "%s hurts (%d left)" % ["a shovel" if with_shovel else "a punch", foe.health])
+	grip(1, false)
+	if foe.alive(): foe.bench()
+	# The machine gun.
+	var m := war.mounts[p.team]
+	p.teleport(m.behind() + Vector3.UP * 0.6, 0.0)
+	r.controller.rotation = Vector3.ZERO
+	glide(1, func() -> Vector3: return m.handles())
+	grip(1, true)
+	check(r.mount == m and m.held_by == p, "you can take hold of the machine gun")
+	var eyes := p.head_at()
+	step(60)
+	check(p.head_at().distance_to(eyes) < 0.1, "and it holds you up")
+	foe.benched = false; _ready_foe(foe, 14.0)
+	p.fake["right_trigger"] = 1.0
+	var hot := 0.0
+	for i in 72 * 9:
+		var c := r.controller.global_position
+		if foe.alive(): r.controller.look_at(c + foe.chest() - m.gun.to_global(Vector3(0, 0.02, 0)))
+		step(1)
+		hot = maxf(hot, m.gun.heat)
+		if i == 200: check(not foe.alive(), "it cuts down a monkey across the field")
+	p.fake["right_trigger"] = 0.0
+	check(hot >= 1.0, "it overheats if you never let up")
+	grip(1, false)
+	check(m.held_by == null, "and lets go")
+	# Streaks and the big guns.
+	p.go_to_base()
+	step(60)
+	p.canisters = 0; p.streak = 4
+	var before := war.record.xp
+	_ready_foe(foe, 5.0)
+	foe.hurt(500, p, foe.head_at(), Vector3.FORWARD, true, false, "TEST")
+	check(p.canisters == 1 and war.record.xp > before + 200, "five in a row earns the artillery")
+	took.call(Player.SIGNAL)
+	check(r.thing != null and r.thing.what == "canister", "the canister comes off your chest")
+	press("right_trigger")
+	grip(1, false)
+	var craters := [0]
+	step(72 * 10, func(_i: int) -> void:
+		if war.effects._now < 0: craters[0] += 1)
+	check(war._later.is_empty() and war.loose.all(func(o: Loose) -> bool: return o.what != "canister"), "and calls down shells")
+	# Ranks.
+	war.record.xp = 1400
+	war.reward(200, "TEST")
+	check(war.record.rank() == 1 and war.record.hats().has("Spike"), "points raise your rank and unlock hats")
+	war.record.write()
+	var again := Record.new(); again.read()
+	check(again.xp == 1600 and again.totals.kills > 0, "and are saved")
+
+## Runs a whole match and watches it.
+func _watch(longest: int) -> Dictionary:
+	var out := {frames = 0, steps = 0, lowest = 99.0, moved = {}, home = {}, thrown = 0, nest = 0, how = {}}
+	var times := PackedFloat32Array()
+	for s in war.soldiers: out.home[s] = s.global_position
+	var seen := {}
+	while war.playing and out.frames < 72 * longest:
+		var f0 := Time.get_ticks_usec()
+		step(1)
+		times.append((Time.get_ticks_usec() - f0) / 1000.0)
+		out.frames += 1
+		if bots().any(func(s: Bot) -> bool: return s.alive() and not s.charging and s.at_post() and s._sees): out.steps += 1
+		if war.mounts.any(func(m: Mount) -> bool: return m.gun.kick > 0.9): out.nest += 1
+		for l in war.loose:
+			if l.armed and not seen.has(l): seen[l] = true
+		for s: Bot in bots():
+			if s.alive():
+				out.moved[s] = maxf(out.moved.get(s, 0.0), absf(s.global_position.z - out.home[s].z))
+				out.lowest = minf(out.lowest, s.global_position.y - war.ground_at(s.global_position))
+	out.thrown = seen.size()
+	times.sort()
+	print("      %.2f ms a frame, 99%% under %.1f, worst %.1f" % [times[times.size() / 2], times[times.size() * 99 / 100], times[-1]])
+	return out
 
 func _battle() -> void:
-	var p := war.player
 	war.skill = 1
 	war.points_to_win = 30
 	war.restart()
-	var moved := {}
-	var home := {}
-	var steps := 0
-	var worst := 0.0
-	for s in war.soldiers: home[s] = s.global_position
-	var lowest := [99.0]
-	var t0 := Time.get_ticks_msec()
-	var frames := 0
-	while war.playing and frames < 72 * 400:
-		var f0 := Time.get_ticks_usec()
-		step(1)
-		worst = maxf(worst, (Time.get_ticks_usec() - f0) / 1000.0)
-		frames += 1
-		if war.soldiers.any(func(s: Soldier) -> bool: return s is Bot and s.alive() and not s.charging and s.at_post() and s._sees): steps += 1
-		for s in war.soldiers:
-			if s is Bot:
-				moved[s] = maxf(moved.get(s, 0.0), absf(s.global_position.z - home[s].z))
-				lowest[0] = minf(lowest[0], s.global_position.y - war.ground_at(s.global_position))
-	check(not war.playing, "a match finishes: %s after %d s, %s" % [war.score_line(), frames / 72, war.banner])
-	check(moved.values().min() > 7.0, "every bot leaves its base")
-	check(steps > frames / 10, "bots shoot from the fire steps (%d%% of the time)" % (100 * steps / frames))
-	check(lowest[0] > -1.0, "no bot sinks into the ground")
-	print("      %.2f ms a frame, worst %.1f" % [float(Time.get_ticks_msec() - t0) / frames, worst])
-	step(72 * 9)
+	var o := _watch(400)
+	check(not war.playing, "a match finishes: %s after %d s, %s" % [war.score_line(), o.frames / 72, war.banner])
+	check(o.moved.values().min() > 7.0, "every bot leaves its base")
+	check(o.steps > o.frames / 10, "bots shoot from the fire steps (%d%% of the time)" % (100 * o.steps / o.frames))
+	check(o.lowest > -1.0, "no bot sinks into the ground")
+	check(o.thrown > 3, "grenades are thrown (%d)" % o.thrown)
+	check(o.nest > 50, "the machine guns fire (%d frames)" % o.nest)
+	print("      ", war.table().replace("\n", ",  "))
+	step(72 * 11)
 	check(war.playing and war.scores[0] + war.scores[1] < 15, "a new match starts by itself")
+
+func _flags() -> void:
+	war.points_to_win = 10
+	war.set_mode(Modes.FLAGS)
+	var changed := {}
+	var before := war.modes.flags.map(func(f: Dictionary) -> int: return f.owner)
+	var near := 0
+	while war.playing and war.now < 400.0:
+		step(1)
+		for i in 3:
+			if war.modes.flags[i].owner != before[i]:
+				changed[i] = changed.get(i, 0) + 1
+				before[i] = war.modes.flags[i].owner
+	check(changed.has(1), "bots fight over the flags %s" % changed)
+	check(not war.playing and war.scores.max() >= 40, "holding flags wins: %s after %d s" % [war.score_line(), war.now])
+	# You can take one.
+	war.restart()
+	nobody()
+	war.player._safe_until = 1e9
+	war.player.teleport(war.modes.flags[1].goal + Vector3.UP * 0.7, 0.0)
+	var had := war.record.xp
+	step(72 * 7)
+	check(war.modes.flags[1].owner == war.player.team and war.record.xp >= had + 150, "standing by a flag takes it")
+
+func _stand() -> void:
+	var p := war.player
+	war.set_mode(Modes.STAND)
+	check(bots(p.team).size() == 3 and bots(1 - p.team).all(func(b: Bot) -> bool: return not b.alive()), "a squad of 4, and nobody attacking yet")
+	step(72 * 8)
+	check(war.modes.wave == 1 and bots(1 - p.team).any(func(b: Bot) -> bool: return b.alive()), "the first wave comes")
+	var most := 0
+	var waves := 0
+	for i in 72 * 240:
+		p.health = 100.0
+		step(1)
+		if i % 72 == 0:     # you're a good shot
+			var foes := bots(1 - p.team).filter(func(b: Bot) -> bool: return b.alive())
+			most = maxi(most, foes.size())
+			if foes: foes.pick_random().hurt(500, p, foes[0].head_at(), Vector3.FORWARD, false, false, "TEST")
+		waves = war.modes.wave
+		if waves >= 5: break
+	check(waves >= 5, "waves keep coming (%d)" % waves)
+	check(most >= 3 and most <= War.MOST, "at most %d at once" % most)
+	for i in 3:
+		p._safe_until = 0.0
+		p.health = 1.0
+		p.hurt(50.0, bots(1 - p.team)[0])
+		step(72 * 5)
+	check(not war.playing and war.banner.contains("OVERRUN"), "three lives, then it's over: " + war.banner)
+	check(war.record.totals.best_wave >= 5, "and the best wave is remembered")
+	step(72 * 11)
+	check(war.playing and war.modes.wave <= 1, "then it starts again")
