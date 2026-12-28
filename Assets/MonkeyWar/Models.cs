@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace MonkeyWar
 {
-    public enum Paint { Fur, Skin, Eye, Metal, Grip, Olive, Warhead, Flash, Fire, Smoke, Crate, Tracer }
+    public enum Paint { Metal, Grip, Olive, Warhead, Flash, Fire, Smoke, Crate, Tracer }
 
     /// <summary>One simple shape in a model. Sizes are in metres.</summary>
     public struct Part
@@ -23,37 +23,11 @@ namespace MonkeyWar
         }
     }
 
-    /// <summary>All models are built from basic shapes, so there are no art files to import.</summary>
+    /// <summary>Guns, crates and effects, built from basic shapes. The apes are the game's own model: see ApeRig.</summary>
     public static class Models
     {
         const PrimitiveType Ball = PrimitiveType.Sphere, Box = PrimitiveType.Cube,
-            Tube = PrimitiveType.Cylinder, Pill = PrimitiveType.Capsule;
-
-        // Feet at y = 0, facing +z.
-        public static readonly Part[] MonkeyBody =
-        {
-            new Part(Ball, Paint.Fur, 0f, 0.62f, 0f, 0.5f, 0.64f, 0.42f),
-            new Part(Ball, Paint.Skin, 0f, 0.66f, 0.1f, 0.32f, 0.42f, 0.26f),
-            new Part(Ball, Paint.Fur, 0f, 1.08f, 0.04f, 0.38f, 0.38f, 0.36f),
-            new Part(Ball, Paint.Skin, 0f, 1.04f, 0.15f, 0.26f, 0.22f, 0.2f),
-            new Part(Ball, Paint.Skin, -0.2f, 1.1f, 0.03f, 0.05f, 0.13f, 0.12f),
-            new Part(Ball, Paint.Skin, 0.2f, 1.1f, 0.03f, 0.05f, 0.13f, 0.12f),
-            new Part(Ball, Paint.Eye, -0.06f, 1.12f, 0.215f, 0.045f, 0.055f, 0.04f),
-            new Part(Ball, Paint.Eye, 0.06f, 1.12f, 0.215f, 0.045f, 0.055f, 0.04f)
-        };
-
-        // Hangs down from a shoulder or hip at the origin.
-        public static readonly Part[] MonkeyArm =
-        {
-            new Part(Pill, Paint.Fur, 0f, -0.22f, 0f, 0.14f, 0.27f, 0.14f),
-            new Part(Ball, Paint.Skin, 0f, -0.5f, 0f, 0.13f, 0.13f, 0.13f)
-        };
-
-        public static readonly Part[] MonkeyLeg =
-        {
-            new Part(Pill, Paint.Fur, 0f, -0.16f, 0f, 0.17f, 0.2f, 0.17f),
-            new Part(Ball, Paint.Skin, 0f, -0.35f, 0.05f, 0.15f, 0.09f, 0.24f)
-        };
+            Tube = PrimitiveType.Cylinder;
 
         // Guns: the hand is at the origin and the barrel points along +z.
         static readonly Part[] Pistol =
@@ -111,8 +85,6 @@ namespace MonkeyWar
         {
             switch (paint)
             {
-                case Paint.Skin: return new Color(0.55f, 0.5f, 0.47f);
-                case Paint.Eye: return new Color(0.95f, 0.75f, 0.15f);
                 case Paint.Metal: return new Color(0.3f, 0.32f, 0.35f);
                 case Paint.Grip: return new Color(0.14f, 0.14f, 0.15f);
                 case Paint.Olive: return new Color(0.35f, 0.4f, 0.2f);
@@ -126,31 +98,25 @@ namespace MonkeyWar
             }
         }
 
-        static readonly Color BlackFur = new Color(0.06f, 0.06f, 0.07f);
-        static readonly Color WhiteFur = new Color(0.95f, 0.95f, 0.93f);
-
         static readonly Dictionary<PrimitiveType, Mesh> meshes = new Dictionary<PrimitiveType, Mesh>();
-        static readonly Dictionary<int, Material> materials = new Dictionary<int, Material>();
+        static readonly Dictionary<Paint, Material> materials = new Dictionary<Paint, Material>();
         static Material template;
 
-        /// <summary>Copies the map's own material, so its shader is always included in the build.</summary>
-        public static void Setup(Material mapMaterial)
+        /// <summary>Copies a material the game already uses, so its shader is always included in the build.</summary>
+        public static void Setup(Material gameMaterial)
         {
             meshes.Clear();
             materials.Clear();
-            template = mapMaterial;
+            template = gameMaterial;
         }
 
-        public static Material MaterialFor(Paint paint, Team team = Team.Black)
+        public static Material MaterialFor(Paint paint)
         {
-            int key = paint == Paint.Fur ? 1000 + (int)team : (int)paint;
             Material material;
-            if (materials.TryGetValue(key, out material)) return material;
-            Color color = paint != Paint.Fur ? ColorOf(paint) : team == Team.Black ? BlackFur : WhiteFur;
-            material = new Material(template);
-            material.SetColor("_Color", color);
-            material.SetColor("_LineColor", new Color(color.r, color.g, color.b, 0f)); // hide the grid lines
-            materials[key] = material;
+            if (materials.TryGetValue(paint, out material)) return material;
+            material = new Material(template) { name = paint.ToString(), mainTexture = Texture2D.whiteTexture };
+            material.SetColor("_Color", ColorOf(paint));
+            materials[paint] = material;
             return material;
         }
 
@@ -167,32 +133,30 @@ namespace MonkeyWar
         }
 
         /// <summary>A visible shape with no collider.</summary>
-        public static MeshRenderer Shape(Transform parent, PrimitiveType shape, Paint paint, Team team = Team.Black)
+        public static MeshRenderer Shape(Transform parent, PrimitiveType shape, Paint paint)
         {
             var made = new GameObject(paint.ToString());
             made.transform.SetParent(parent, false);
             made.AddComponent<MeshFilter>().sharedMesh = MeshFor(shape);
             var renderer = made.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = MaterialFor(paint, team);
+            renderer.sharedMaterial = MaterialFor(paint);
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return renderer;
         }
 
-        /// <summary>Builds a model. Fur pieces are added to furOut so they can change team later.</summary>
-        public static Transform Build(string name, Transform parent, Vector3 position, Part[] parts,
-            Team team = Team.Black, List<MeshRenderer> furOut = null)
+        /// <summary>Builds a model from its parts.</summary>
+        public static Transform Build(string name, Transform parent, Vector3 position, Part[] parts)
         {
             Transform root = new GameObject(name).transform;
             root.SetParent(parent, false);
             root.localPosition = position;
             foreach (Part part in parts)
             {
-                MeshRenderer renderer = Shape(root, part.shape, part.paint, team);
+                MeshRenderer renderer = Shape(root, part.shape, part.paint);
                 Transform t = renderer.transform;
                 t.localPosition = part.position;
                 t.localEulerAngles = part.angles;
                 t.localScale = part.size;
-                if (part.paint == Paint.Fur && furOut != null) furOut.Add(renderer);
             }
             return root;
         }

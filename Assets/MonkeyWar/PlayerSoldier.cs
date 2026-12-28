@@ -5,12 +5,12 @@ using UnityEngine.XR;
 namespace MonkeyWar
 {
     /// <summary>
-    /// You. Right trigger shoots, B changes gun, X reloads, Y changes team.
-    /// A (restart) and the right stick (turn) still belong to PlayerControls.
+    /// You. Right trigger shoots, B changes gun, left trigger reloads, Y changes team.
+    /// A (restart), X (change animal) and the right stick (turn) still do what they always did.
     /// </summary>
     public class PlayerSoldier : Soldier
     {
-        const float RespawnSeconds = 4f;
+        const float RespawnSeconds = 4f, HelpSeconds = 12f, EyeHeight = 1.5f;
         const float TriggerDown = 0.55f, TriggerUp = 0.35f;
 
         Transform head, gunHand, gunController, wrist;
@@ -22,11 +22,11 @@ namespace MonkeyWar
         GameObject loadedRocket;
         TextMesh ammoText, wristText, message;
         int current = (int)WeaponKind.AR;
-        bool triggerHeld;
-        float redUntil;
+        bool triggerHeld, reloadHeld;
+        float redUntil, helpUntil;
 
         public override Vector3 HeadPosition { get { return head.position; } }
-        public override Vector3 BodyBottom { get { return head.position + Vector3.down * 0.7f; } }
+        public override Vector3 BodyBottom { get { return head.position + Vector3.down * 0.55f; } }
         public override float HeadRadius { get { return 0.16f; } }
         public override float BodyRadius { get { return 0.2f; } }
 
@@ -40,7 +40,8 @@ namespace MonkeyWar
             this.wrist = wrist;
             view = head.GetComponent<Camera>();
             if (view != null) sky = view.backgroundColor;
-            Team = Team.Black;
+            SetTeam(Team.Black);
+            helpUntil = Time.time + HelpSeconds;
 
             for (int i = 0; i < weapons.Length; i++)
             {
@@ -54,12 +55,12 @@ namespace MonkeyWar
 
             ammoText = Models.Text("Ammo", 0.004f, Color.white);
             wristText = Models.Text("Wrist display", 0.005f, Color.white);
-            message = Models.Text("Message", 0.02f, Color.white);
+            message = Models.Text("Message", 0.014f, Color.white);
 
             trigger = Listen("trigger", InputActionType.Value, "<XRController>{RightHand}/trigger");
             aim = Listen("aim", InputActionType.Value, "<XRController>{RightHand}/pointerRotation");
             change = Listen("change gun", InputActionType.Button, "<XRController>{RightHand}/secondaryButton");
-            reload = Listen("reload", InputActionType.Button, "<XRController>{LeftHand}/primaryButton");
+            reload = Listen("reload", InputActionType.Value, "<XRController>{LeftHand}/trigger");
             swapTeam = Listen("change team", InputActionType.Button, "<XRController>{LeftHand}/secondaryButton");
 
             ShowGun();
@@ -82,7 +83,7 @@ namespace MonkeyWar
         public override void Spawn()
         {
             // HandMovement.Teleport moves the head, hands and body together.
-            Vector3 point = WarGame.Instance.SpawnPoint(Team) + Vector3.up * 1.5f;
+            Vector3 point = WarGame.Instance.SpawnPoint(Team) + Vector3.up * EyeHeight;
             SendMessage("Teleport", point, SendMessageOptions.DontRequireReceiver);
             foreach (WeaponState weapon in weapons) weapon.Refill();
             Revive();
@@ -128,7 +129,11 @@ namespace MonkeyWar
             ShowDisplays();
         }
 
-        public void SetTeam(Team team) { Team = team; }
+        public void SetTeam(Team team)
+        {
+            Team = team;
+            foreach (GameObject ape in WarGame.Instance.PlayerApes) ApeSkin.Wear(ape, team);
+        }
 
         void HoldGun()
         {
@@ -153,7 +158,10 @@ namespace MonkeyWar
                 HoldGun();
                 Effects.Instance.Click(gunHand.position);
             }
-            if (reload.WasPressedThisFrame() && Weapon.StartReload(now)) Effects.Instance.Click(gunHand.position);
+            float squeeze = reload.ReadValue<float>();
+            bool wasReloading = reloadHeld;
+            reloadHeld = squeeze > (wasReloading ? TriggerUp : TriggerDown);
+            if (reloadHeld && !wasReloading && Weapon.StartReload(now)) Effects.Instance.Click(gunHand.position);
 
             float pull = trigger.ReadValue<float>();
             bool wasHeld = triggerHeld;
@@ -187,6 +195,8 @@ namespace MonkeyWar
 
             string words = game.Banner;
             if (words == "" && !Alive) words = "KNOCKED OUT\nback in " + Mathf.Max(1, Mathf.CeilToInt(DiedAt + RespawnSeconds - Time.time));
+            if (words == "" && Time.time < helpUntil)
+                words = "MONKEY WAR\nright trigger: shoot     left trigger: reload\nB: change gun     Y: change team";
             message.text = words;
             Vector3 ahead = Vector3.ProjectOnPlane(head.forward, Vector3.up);
             if (ahead.sqrMagnitude < 0.01f) ahead = transform.forward;

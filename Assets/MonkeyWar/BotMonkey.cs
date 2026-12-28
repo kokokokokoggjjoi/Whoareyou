@@ -1,29 +1,28 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
 namespace MonkeyWar
 {
-    /// <summary>A computer-controlled monkey: finds the nearest enemy, walks to them and shoots.</summary>
+    /// <summary>A computer-controlled monkey: finds the nearest enemy, runs to them and shoots.</summary>
     public class BotMonkey : Soldier
     {
         const float ThinkEvery = 0.25f;
         const float ReactionTime = 0.5f;
         const float AimSpread = 3.5f;       // bigger = worse aim
         const float RespawnSeconds = 4f;
-        const float WalkSpeed = 3.2f;
-        static readonly Vector3 GunHold = new Vector3(0.2f, 0.72f, 0.38f);
+        const float RunSpeed = 4f;
+        static readonly Vector3 GunHold = new Vector3(0.17f, 0.54f, 0.4f);
 
-        readonly List<MeshRenderer> fur = new List<MeshRenderer>();
         NavMeshAgent agent;
-        Transform model, leftArm, rightArm, leftLeg, rightLeg, gun;
+        Transform model, gun;
+        ApeRig rig;
         WeaponState weapon;
         Soldier target;
         bool seesTarget;
         float sawTargetAt, nextThink, nextStrafe, burstEnds, nextBurst, stride;
 
-        public override Vector3 HeadPosition { get { return transform.position + Vector3.up * 1.08f; } }
-        public override Vector3 BodyBottom { get { return transform.position + Vector3.up * 0.3f; } }
+        public override Vector3 HeadPosition { get { return transform.position + Vector3.up * 0.8f; } }
+        public override Vector3 BodyBottom { get { return transform.position + Vector3.up * 0.35f; } }
 
         public static BotMonkey Create(Team team, WeaponKind kind)
         {
@@ -37,30 +36,24 @@ namespace MonkeyWar
 
         void BuildModel(WeaponKind kind)
         {
-            model = Models.Build("Model", transform, Vector3.zero, Models.MonkeyBody, Team, fur);
-            leftArm = Models.Build("Left arm", model, new Vector3(-0.25f, 0.82f, 0f), Models.MonkeyArm, Team, fur);
-            rightArm = Models.Build("Right arm", model, new Vector3(0.25f, 0.82f, 0f), Models.MonkeyArm, Team, fur);
-            leftLeg = Models.Build("Left leg", model, new Vector3(-0.13f, 0.38f, 0f), Models.MonkeyLeg, Team, fur);
-            rightLeg = Models.Build("Right leg", model, new Vector3(0.13f, 0.38f, 0f), Models.MonkeyLeg, Team, fur);
+            model = new GameObject("Model").transform;
+            model.SetParent(transform, false);
+            rig = new ApeRig(WarGame.Instance.ApeModel, model);
+            ApeSkin.Wear(rig.Model, Team);
             gun = Models.Build("Gun", model, GunHold, Models.Gun(kind));
-            // Reach forward to the grip.
-            rightArm.localRotation = Quaternion.FromToRotation(Vector3.down, GunHold - rightArm.localPosition);
         }
 
-        /// <summary>Changes fur to match the new team.</summary>
+        /// <summary>Changes textures to match the new team.</summary>
         public void JoinTeam(Team team)
         {
             Team = team;
-            target = null;
-            foreach (MeshRenderer piece in fur) piece.sharedMaterial = Models.MaterialFor(Paint.Fur, team);
+            ApeSkin.Wear(rig.Model, team);
             Spawn();
         }
 
         public override void Spawn()
         {
             Vector3 point = WarGame.Instance.SpawnPoint(Team);
-            NavMeshHit ground;
-            if (NavMesh.SamplePosition(point, out ground, 4f, NavMesh.AllAreas)) point = ground.position;
 
             // An agent has to be placed on the walkable area before it is switched on.
             if (agent != null) agent.enabled = false;
@@ -70,8 +63,8 @@ namespace MonkeyWar
             {
                 agent = gameObject.AddComponent<NavMeshAgent>();
                 agent.radius = 0.35f;
-                agent.height = 1.3f;
-                agent.speed = WalkSpeed;
+                agent.height = 1f;
+                agent.speed = RunSpeed;
                 agent.acceleration = 14f;
                 agent.angularSpeed = 480f;
             }
@@ -92,6 +85,7 @@ namespace MonkeyWar
         {
             Effects.Instance.Ouch(HeadPosition);
             agent.enabled = false;
+            model.localPosition = Vector3.up * 0.2f;
             model.localRotation = Quaternion.Euler(-85f, 0f, 0f); // falls onto its back
         }
 
@@ -173,7 +167,7 @@ namespace MonkeyWar
             if (flat.sqrMagnitude > 0.01f)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(flat), 540f * Time.deltaTime);
 
-            Vector3 origin = transform.position + Vector3.up * 0.9f;
+            Vector3 origin = transform.position + Vector3.up * 0.65f;
             Vector3 aim = aimAt - origin;
             if (aim.sqrMagnitude < 0.01f) return;
             gun.rotation = Quaternion.LookRotation(aim);
@@ -190,14 +184,21 @@ namespace MonkeyWar
             Combat.Fire(this, weapon.stats, origin, muzzle, aim, AimSpread);
         }
 
+        // Apes have no legs, so they run on the hand that isn't holding the gun.
         void Swing()
         {
-            float speed = agent.velocity.magnitude;
-            stride += speed * Time.deltaTime * 4.5f;
-            float angle = Mathf.Sin(stride) * 35f * Mathf.Clamp01(speed / WalkSpeed);
-            leftLeg.localRotation = Quaternion.Euler(angle, 0f, 0f);
-            rightLeg.localRotation = Quaternion.Euler(-angle, 0f, 0f);
-            leftArm.localRotation = Quaternion.Euler(-angle, 0f, 0f);
+            float speed = agent.enabled ? agent.velocity.magnitude : 0f;
+            float effort = Mathf.Clamp01(speed / RunSpeed);
+            stride += speed * Time.deltaTime * 3.2f;
+
+            // Forward through the air, then back along the ground.
+            float lift = Mathf.Max(0f, Mathf.Sin(stride));
+            rig.LeftHand(new Vector3(-0.3f, 0.07f + lift * 0.22f * effort, 0.1f + Mathf.Cos(stride) * 0.3f * effort));
+
+            Vector3 aim = model.InverseTransformDirection(gun.forward);
+            Vector3 side = Vector3.Cross(Vector3.up, aim);
+            rig.RightHand(GunHold - aim * 0.07f, aim, side);
+            model.localPosition = Vector3.up * (lift * 0.06f * effort);
         }
     }
 }

@@ -22,9 +22,9 @@ namespace MonkeyWar
 
         public abstract Vector3 HeadPosition { get; }
         public abstract Vector3 BodyBottom { get; }
-        public virtual float HeadRadius { get { return 0.2f; } }
+        public virtual float HeadRadius { get { return 0.18f; } }
         public virtual float BodyRadius { get { return 0.25f; } }
-        public Vector3 BodyTop { get { return HeadPosition + Vector3.down * 0.3f; } }
+        public Vector3 BodyTop { get { return HeadPosition + Vector3.down * 0.25f; } }
         public Vector3 Chest { get { return Vector3.Lerp(BodyBottom, BodyTop, 0.6f); } }
 
         protected void Revive()
