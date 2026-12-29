@@ -6,7 +6,8 @@ extends Node
 
 enum { ALONE, HOST, GUEST }
 
-## The address of the relay in server/, for example "wss://something.onrender.com". Empty means same Wi-Fi only.
+## Playing over the internet goes through PlayFab (playfab.gd has the title ID to fill in, online.gd does the rest).
+## This is another way, for people who'd rather run the relay in server/: its address, like "wss://something.onrender.com".
 const SERVER := ""
 const VERSION := 1              # has to match between headsets. Change it whenever a message changes
 const MOST := 8                 # people in a room
@@ -73,7 +74,16 @@ var nearby: Array[Dictionary] = []      # {name, address, port, count, playing, 
 var clock := Pose.Clock.new()           # the host's
 var doors: Array[Door] = []
 var _links: Array[Link] = []
-var _far: Link                          # the one through the server
+var _far: Link                          # the one over the internet
+var public := false                     # anyone can come into your room, not only people with the code
+var _fab: PlayFab
+var _hunting := -1                      # rooms you'll still try before opening your own. -1 when you aren't looking
+var _search := 0                        # goes up whenever a search stops mattering
+var _searching := false
+var _trying := ""                       # the room you're being sent to
+var _shunned := {}                      # rooms that didn't work out: when
+var _merge_at := 0.0
+var _card_at := 0.0
 var _ending: Array[Array] = []          # links being closed, and when
 var _heard := 0.0
 var _due := 0.0
@@ -98,7 +108,7 @@ func _init(w: War) -> void:
 func on() -> bool: return role != ALONE
 func guest() -> bool: return role == GUEST
 func hosting() -> bool: return role == HOST
-func joining() -> bool: return role == ALONE and not _links.is_empty()
+func joining() -> bool: return role == ALONE and (_searching or not _links.is_empty())
 
 func people() -> Array[Soldier]:
 	return war.soldiers.filter(func(s: Soldier) -> bool: return not s is Bot)
@@ -120,23 +130,98 @@ func looks_changed() -> void:
 
 # --- Rooms
 
-func open_room() -> void:
+func open_room(to_all := false) -> void:
 	if on(): return
 	leave()
+	public = to_all
 	var near := Link.Near.host(MOST - 1)
 	var links: Array[Link] = []
 	if near.state == Link.OPEN: links.append(near)
 	host_with(links)
 	code = near_code() if not links.is_empty() else ""
-	if server() != "": _open_far()
+	if online() or server() != "": _open_far()
 	elif links.is_empty(): leave(near.why)
 
 func server() -> String: return OS.get_environment("MONKEY_RELAY") if OS.has_environment("MONKEY_RELAY") else SERVER
 
+func online() -> bool: return PlayFab.ready_to_use()
+
+func fab() -> PlayFab:
+	if _fab == null:
+		_fab = PlayFab.new()
+		_fab.record = war.record
+		add_child(_fab)
+	return _fab
+
 func _open_far() -> void:
+	if online():
+		var l := Online.host(fab(), public, _card())
+		l.set_meta("code", l.code)
+		_far = l
+		_links.append(l)
+		_merge_at = time + 12.0
+		return
 	_far = Link.Far.to(server(), "%06d" % (randi() % 1000000), true)
 	_far.set_meta("code", _far._address.right(6))
 	_links.append(_far)
+
+## What the list of rooms says about yours.
+func _card() -> Dictionary: return {name = my_name(), playing = not war.in_lobby, full = people().size() >= MOST}
+
+## Into a room with other people in it, or a new one for them to find.
+func play_online() -> void:
+	if on(): return
+	leave()
+	if not online():
+		words = "PLAYING ONLINE ISN'T SET UP YET.\nTHE GAME NEEDS A PLAYFAB TITLE ID"
+		return
+	_hunt(2)
+
+func _hunt(tries: int) -> void:
+	words = "LOOKING FOR PEOPLE..."
+	_hunting = tries
+	_searching = true
+	var mine := _search
+	var found: Array = await Online.rooms(fab())
+	if mine != _search: return
+	_searching = false
+	if found[0] != "":
+		leave(found[0])
+		return
+	for r: Dictionary in found[1]:
+		if tries > 0 and not _shuns(r):
+			_try(r, tries - 1)
+			return
+	open_room(true)
+
+func _shuns(room: Dictionary) -> bool: return time < _shunned.get(room.id, -INF) + 180.0
+
+func _try(room: Dictionary, tries: int) -> void:
+	join_with(Online.join(fab(), room))
+	_hunting = tries
+	_trying = room.id
+	words = "JOINING %s'S ROOM..." % room.name
+
+## Getting into a room didn't work. If you only asked for any room, there may be others.
+func _no_luck(why: String) -> void:
+	if role != ALONE or _hunting < 0:
+		leave(why)
+		return
+	var tries := _hunting
+	_shunned[_trying] = time
+	leave()
+	_hunt(tries)
+
+## If you're waiting by yourself in an open room and so is someone else, one of you should go to the other.
+func _merge() -> void:
+	var mine := _search
+	var room := _far as Online
+	var found: Array = await Online.rooms(fab())
+	if mine != _search or role != HOST or people().size() > 1 or not war.in_lobby or room == null or room.busy_with_someone(): return
+	for r: Dictionary in found[1]:
+		if not _shuns(r) and (r.count > 1 or r.id < room.lobby):
+			_try(r, 1)
+			return
 
 func host_with(links: Array[Link]) -> void:
 	role = HOST
@@ -154,10 +239,11 @@ func join_room(room: Dictionary) -> void:
 
 func join_code(digits: String) -> void:
 	if digits.length() == 6:
-		if server() == "":
-			words = "THIS GAME HAS NO SERVER YET.\nSAME WI-FI CODES HAVE 5 NUMBERS"
+		if online(): join_with(Online.join_code(fab(), digits))
+		elif server() != "": join_with(Link.Far.to(server(), digits, false))
+		else:
+			words = "PLAYING ONLINE ISN'T SET UP YET.\nSAME WI-FI CODES HAVE 5 NUMBERS"
 			return
-		join_with(Link.Far.to(server(), digits, false))
 	elif digits.length() == 5 and near_address(digits) != "":
 		join_with(Link.Near.join(near_address(digits), Link.Near.PORT))
 	else:
@@ -182,6 +268,10 @@ func leave(why := "") -> void:
 		else: l.close()
 	_links.clear()
 	_far = null
+	public = false
+	_search += 1
+	_searching = false
+	_hunting = -1
 	role = ALONE
 	called = ""
 	doors.clear()
@@ -295,7 +385,14 @@ func tick(dt: float) -> void:
 	if role == ALONE and _links.is_empty():
 		if war.in_lobby: _listen()
 		elif _ear != null: _quiet_ear()
-	elif role == HOST: _announce()
+	elif role == HOST:
+		_announce()
+		if _far is Online and time > _card_at:
+			_card_at = time + 1.0
+			(_far as Online).card = _card()
+			if public and time > _merge_at and war.in_lobby and people().size() == 1 and _far.state == Link.OPEN:
+				_merge_at = time + randf_range(22.0, 32.0)
+				_merge()
 	for l in _links.duplicate():
 		l.poll(dt)
 		if role == HOST: _host_link(l)
@@ -322,7 +419,7 @@ func _host_link(l: Link) -> void:
 			else:
 				code = near_code()
 				words = l.why
-				if _links.is_empty(): leave(l.why)
+				if public or _links.is_empty(): leave(l.why)
 		return
 	if l == _far and l.state == Link.OPEN: code = l.get_meta("code")
 	for who in l.came:
@@ -352,7 +449,7 @@ func _guest_link(l: Link) -> void:
 		_heard = time
 		_read(m[1], null)
 		if _links.is_empty() or _links[0] != l: return
-	if l.state == Link.SHUT: leave(l.why if l.why != "" else "THE ROOM CLOSED")
+	if l.state == Link.SHUT: _no_luck(l.why if l.why != "" else "THE ROOM CLOSED")
 	elif l.state == Link.TRYING: _heard = time
 	else:
 		if not l.has_meta("hello"):
@@ -453,7 +550,7 @@ func _read(data: PackedByteArray, from: Door) -> void:
 		elif role == GUEST: _told(type, what)
 		elif type == WELCOME: _welcome(what)
 		elif type == NO:
-			leave(str(what[0]).left(60))
+			_no_luck(str(what[0]).left(60))
 			return
 		if _links.is_empty(): return
 

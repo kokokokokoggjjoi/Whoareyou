@@ -124,12 +124,14 @@ func _friends_board() -> void:
 	const X := 11
 	var net := war.net
 	var board := side(X) * Transform3D(Basis.IDENTITY, Vector3(0, 0, -3.095))
-	_words("FRIENDS", board * Vector3(0, 1.6, 0), X, 0.0018, Color(1, 0.82, 0.35))
-	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 1.39, 0)), Vector2(0.94, 0.19), "MAKE A ROOM", GO, net.open_room, func() -> bool: return true, 0.0014,
-		func() -> String: return "" if net.on() or net.joining() else "MAKE A ROOM")
+	_words("PLAY TOGETHER", board * Vector3(0, 1.62, 0), X, 0.0016, Color(1, 0.82, 0.35))
+	for i in 2:
+		var text: String = ["PLAY ONLINE", "MAKE A ROOM"][i]
+		_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 1.43 - i * 0.21, 0)), Vector2(0.94, 0.16), text, GO if i == 0 else PLAIN, net.play_online if i == 0 else net.open_room, func() -> bool: return i == 0, 0.0013,
+			func() -> String: return "" if net.on() or net.joining() else text)
 	for i in 3:
-		_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 1.0 - i * 0.2, 0)), Vector2(0.94, 0.15), "ROOM %d" % (i + 1), PLAIN,
-			func() -> void: if i < net.nearby.size(): net.join_room(net.nearby[i]), Callable(), 0.00095,
+		_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 1.02 - i * 0.18, 0)), Vector2(0.94, 0.135), "ROOM %d" % (i + 1), PLAIN,
+			func() -> void: if i < net.nearby.size(): net.join_room(net.nearby[i]), Callable(), 0.0009,
 			func() -> String:
 				if net.on() or net.joining() or i >= net.nearby.size(): return ""
 				var r: Dictionary = net.nearby[i]
@@ -319,10 +321,10 @@ func _write() -> void:
 		_friends.text = "\n".join(lines) + ("\n" + net.words if net.words != "" else "")
 		_friends.position.y = 1.0
 		_code.position.y = 1.2
-		_code.text = ("ROOM CODE\n" + net.code + "\n\nfriends type\nthis to join" if net.code != "" else "ROOM OPEN") if net.hosting() else "YOU'RE IN\n\nthe host starts\nthe war"
+		_code.text = ("ROOM CODE\n" + net.code + ("\n\nor they press\nPLAY ONLINE" if net.public else "\n\nfriends type\nthis to join") if net.code != "" else "ROOM OPEN") if net.hosting() else "YOU'RE IN\n\nthe host starts\nthe war"
 	else:
 		_friends.text = net.words if net.words != "" else "looking for rooms\non your Wi-Fi..." if net.nearby.is_empty() else ""
-		_friends.position.y = 1.0 if net.nearby.is_empty() or net.joining() else 1.2
+		_friends.position.y = 1.1 if net.joining() else 0.85 if net.nearby.is_empty() else 0.45       # out of the way of the rooms
 		_code.position.y = 1.57
 		_code.text = _typed + "_" if _typed != "" else "TYPE A CODE"
 	_name.text = "you are " + war.player_name()
