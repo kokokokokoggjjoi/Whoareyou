@@ -6,15 +6,13 @@ const ARM_LENGTH := 1.5         # how far a hand can be from your head
 const JUMP_POWER := 1.1         # bigger = your push gives you more speed
 const MAX_SPEED := 6.5          # the fastest a push can throw you
 const MIN_SPEED := 0.4          # slower pushes just stop you
-const SLIP := 0.03              # 0 = hands stick completely, 1 = ice
 const MOST_PUSH := 9.0         # metres a second your hands can move you, so a hand that comes unstuck doesn't throw you
-const LET_GO := 1.0             # a hand stuck this far from your real hand lets go
-const HAND_RADIUS := 0.05
 const HAND_OFFSET := Vector3(0, 0, -0.04)
 const SAMPLES := 8
 const GRAVITY := 9.81
 const SNAP := 45.0
 const SMOOTH := 120.0           # degrees a second
+const SPIN := 18.0              # radians a second a hand can turn to lie on something
 const RESPAWN := 4.0
 const EYES := 1.0               # height you drop in from
 const TOUCH := {slide = 0.13, fore = 0.17, slot = 0.28, belt = 0.19, loose = 0.38, mount = 0.3}      # how close a hand must be to grab each
@@ -34,6 +32,7 @@ class Hand:
 	var controller: XRController3D
 	var ball := Vector3.ZERO    # where the hand really is, which walls can stop
 	var touching := false
+	var lost := false           # your real hand is inside something. This one waits outside, and doesn't push you
 	var normal := Vector3.UP
 	var gun: Gun
 	var mag: MeshInstance3D     # a magazine or rocket being carried
@@ -46,11 +45,17 @@ class Hand:
 	var hit_at := -10.0
 	var helping: Gun            # the other hand's gun, when this hand is on its slide or front grip
 	var on_slide := false
+	var slack := Vector3.ZERO   # what's left of a sudden move, so what you see glides instead of jumping
+	var seen := Vector3.ZERO    # where this one was from your head
+	var real := Vector3.ZERO    # where your real hand is from your head
+	var was_real := Vector3.ZERO
 	var start := 0.0            # where along the gun the slide was grabbed
 	var speed := Vector3.ZERO
+	var bend := Quaternion.IDENTITY     # how it's turned from the way your real hand points, to lie on things
 	var up := Vector3.UP        # the surface it's lying on
 	var flat := 0.0             # how flat it's lying, 0 to 1
 	var touched_at := -10.0
+	var landed := false
 	var printed_at := -10.0
 	var curl := Vector3.ZERO    # first finger, second finger and thumb
 	var blood := 0.0            # on the palm
@@ -97,7 +102,6 @@ var streak := 0
 var fake := {}
 
 var _body := CharacterBody3D.new()
-var _sweep := PhysicsShapeQueryParameters3D.new()
 var _speeds: Array[Vector3] = []
 var _was := {}
 var _stick_ready := true
@@ -198,10 +202,6 @@ func _ready() -> void:
 	_body.collision_mask = War.WORLD
 	_body.top_level = true
 	add_child(_body)
-	var ball := SphereShape3D.new()
-	ball.radius = HAND_RADIUS
-	_sweep.shape = ball
-	_sweep.collision_mask = War.WORLD
 
 	for kind in Guns.STATS.size():      # what you'd get from the pouch on your hip
 		var m := Guns.part(kind, "_Mag") if Guns.STATS[kind].feed != "" else MeshInstance3D.new()
@@ -468,8 +468,13 @@ func teleport(head: Vector3, facing: float) -> void:
 	_lying = false
 	_speeds.clear()
 	for h in hands:
-		h.ball = _target(h)
-		h.touching = false
+		war.paw.place(h, head, _target(h))
+		h.set_meta("was", h.ball)
+		h.set_meta("off", h.ball - head)
+		h.real = _target(h) - head
+		h.was_real = h.real
+		h.seen = h.ball - head
+		h.slack = Vector3.ZERO
 	_facing = facing
 	_was_head = head
 
@@ -493,6 +498,12 @@ func _turn(radians: float) -> void:
 		h.set_meta("was", head + (h.get_meta("was", h.ball) - head).rotated(Vector3.UP, radians))
 		h.set_meta("off", h.get_meta("off", h.ball - head).rotated(Vector3.UP, radians))
 		h.up = h.up.rotated(Vector3.UP, radians)
+		h.normal = h.normal.rotated(Vector3.UP, radians)
+		h.real = h.real.rotated(Vector3.UP, radians)
+		h.was_real = h.was_real.rotated(Vector3.UP, radians)
+		if h.mount == null: war.paw.turned(h, head, _target(h))
+		h.seen = h.ball - head
+		h.slack = Vector3.ZERO
 	_facing += radians      # your shoulders come with you
 	velocity = velocity.rotated(Vector3.UP, radians)
 	for i in _speeds.size():
@@ -502,33 +513,6 @@ func _target(h: Hand) -> Vector3:
 	var head := camera.global_position
 	var at := h.controller.global_transform * HAND_OFFSET
 	return head + (at - head).limit_length(ARM_LENGTH)
-
-## Moves a hand until something stops it. Returns true if something did.
-func _reach(h: Hand, to: Vector3, slip: float) -> bool:
-	var space := get_world_3d().direct_space_state
-	var start := h.ball
-	if h.touching and (to - start).dot(h.normal) > 0.0005:
-		start += h.normal * 0.01        # lifting off
-	_sweep.transform = Transform3D(Basis.IDENTITY, start)
-	_sweep.motion = to - start
-	var part := space.cast_motion(_sweep)
-	if part.is_empty() or part[1] >= 1.0:
-		h.ball = to
-		return false
-	h.ball = start + _sweep.motion * maxf(0.0, part[0] - 0.001)
-	_sweep.transform.origin = start + _sweep.motion * part[1]
-	_sweep.motion = Vector3.ZERO
-	var rest := space.get_rest_info(_sweep)
-	if rest:
-		h.normal = rest.normal
-	if slip > 0.0:
-		var along := (to - h.ball).slide(h.normal) * slip
-		_sweep.transform.origin = h.ball + h.normal * 0.004
-		_sweep.motion = along
-		part = space.cast_motion(_sweep)
-		if not part.is_empty():
-			h.ball += along * part[0]
-	return true
 
 func _move_body(by: Vector3) -> Vector3:
 	var normal := Vector3.ZERO
@@ -548,25 +532,26 @@ func _move_body(by: Vector3) -> Vector3:
 
 func _locomotion(dt: float) -> void:
 	var before := origin.global_position
+	var head := camera.global_position
 	# Your real head may have moved since last frame.
 	var by := camera.global_position - _body.global_position
 	var push := Vector3.ZERO
+	var going := velocity
 	var touching := 0
 	for i in 2:
 		var h := hands[i]
 		var to := _target(h)
-		var was := h.touching
 		if h.mount != null and h.mount.held_by != self: h.mount = null      # someone else has it
 		if h.mount != null:     # hanging on to something fixed holds you up
 			h.ball = h.anchor
 			h.touching = true
-			if h.ball.distance_to(to) > LET_GO: _let_go(i)
-		else:
-			h.touching = _reach(h, to, SLIP)
-			if h.touching and not was: _slap(i, h.speed.length())
-		if h.touching:
 			push += h.ball - to
-			touching += 1
+			if h.ball.distance_to(to) > Paw.TOO_FAR: _let_go(i)
+		else:
+			if (to - head).distance_to(h.real) > Paw.LEAP: h.lost = true
+			push += war.paw.reach(h, head, to, going)
+		h.real = to - head
+		if h.touching: touching += 1
 	if touching > 0:
 		velocity = Vector3.ZERO
 		by += (push / touching).limit_length(MOST_PUSH * dt)
@@ -587,13 +572,18 @@ func _locomotion(dt: float) -> void:
 			_lying = true
 	origin.global_position += _body.global_position - camera.global_position
 
-	for h in hands:
-		if h.mount != null: continue
-		var to := _target(h)
-		h.touching = _reach(h, to, 0.0) or h.touching
-		if h.ball.distance_to(to) > LET_GO:
-			h.ball = to
-			h.touching = false
+	for i in 2:
+		var h := hands[i]
+		if h.mount == null:
+			war.paw.settle(h, camera.global_position, _target(h))
+			if h.touching and not h.landed: _slap(i, h.speed.length())
+		h.landed = h.touching
+
+		var now := h.ball - camera.global_position
+		h.slack *= exp(-18.0 * dt)
+		if now.distance_to(h.seen) > (_target(h) - camera.global_position).distance_to(h.was_real) * 1.5 + 0.03: h.slack = (h.slack + h.seen - now).limit_length(0.5)
+		h.seen = now
+		h.was_real = _target(h) - camera.global_position
 
 	_speeds.append((origin.global_position - before) / dt)
 	if _speeds.size() > SAMPLES:
@@ -606,7 +596,7 @@ func _locomotion(dt: float) -> void:
 		if mean.length() > MIN_SPEED:
 			velocity = (mean * JUMP_POWER).limit_length(MAX_SPEED)
 
-	var head := camera.global_position
+	head = camera.global_position
 	var half := Land.SQUARE / 2.0
 	for axis in [0, 2]:
 		if absf(head[axis]) > half:
@@ -621,7 +611,7 @@ func _slap(i: int, speed: float) -> void:
 	var h := hands[i]
 	if war.now > h.printed_at + 0.22:
 		h.printed_at = war.now
-		h.blood = war.gore.press(h.ball - h.normal * HAND_RADIUS, h.normal, flat_fingers(_aim(i), h.normal), h.side == "L", h.blood)
+		h.blood = war.gore.press(h.ball - h.normal * Paw.RADIUS, h.normal, flat_fingers(_aim(i), h.normal), h.side == "L", h.blood)
 	if speed < 0.4: return
 	var on := war.ray(h.ball + h.normal * 0.02, h.ball - h.normal * 0.15)
 	var hard: bool = on and on.collider.get_meta("what", "dirt") != "dirt"
@@ -997,11 +987,11 @@ func _place() -> void:
 					aim = Basis.looking_at(toward, aim.y) * Basis.looking_at(h.gun.stats.fore, Vector3.UP).inverse()
 			var climb := h.gun.climb
 			aim = aim * Basis(Vector3.UP, deg_to_rad(climb.x)) * Basis(Vector3.RIGHT, deg_to_rad(climb.y))
-			h.gun.global_transform = Transform3D(aim, h.ball + aim.z * h.gun.kick * 0.012)
+			h.gun.global_transform = Transform3D(aim, h.ball + h.slack + aim.z * h.gun.kick * 0.012)
 		if h.mag != null:
-			h.mag.global_transform = Transform3D(_aim(i), h.ball)
+			h.mag.global_transform = Transform3D(_aim(i), h.ball + h.slack)
 		if h.thing != null:
-			h.thing.global_transform = Transform3D(_aim(i), h.ball)
+			h.thing.global_transform = Transform3D(_aim(i), h.ball + h.slack)
 	for s in slots:
 		if s.gun != null:
 			s.gun.global_transform = Transform3D(Basis(Vector3.UP, _facing) * s.look, _spot(s.at))
@@ -1063,21 +1053,31 @@ static func holding(h: Hand) -> Array:
 	return [FREE, Vector3(0.12 + h.pull * 0.8, 0.15 + h.squeeze * 0.8, 0.1 + maxf(h.pull, h.squeeze) * 0.7), []]
 
 ## Moves one of a model's hands to where it should be. "into" goes from the world to the model.
-static func lay(rig: Rig, into: Transform3D, h: Hand, what: Array, now: float, dt: float) -> void:
+static func lay(rig: Rig, into: Transform3D, h: Hand, what: Array, war: War, dt: float) -> void:
 	var curl: Vector3 = what[1]
 	var held: Array = what[2]
 	# Contact comes and goes many times a second, so the palm eases down and up again instead of flicking.
 	if h.touching and not h.full():
-		h.touched_at = now
+		h.touched_at = war.now
 		h.up = h.normal if h.flat < 0.05 else h.up.lerp(h.normal, 1.0 - exp(-25.0 * dt)).normalized()
-	h.flat = move_toward(h.flat, 1.0 if now < h.touched_at + 0.08 and not h.full() else 0.0, dt * 7.5)
+	h.flat = move_toward(h.flat, 1.0 if war.now < h.touched_at + 0.08 and not h.full() else 0.0, dt * 7.5)
 	var flat := smoothstep(0.0, 1.0, h.flat)
 	if held.is_empty():
 		var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
 		var look := Rig.palm(h.aim * Vector3.FORWARD, h.aim * (out + Vector3.UP * 0.6)).get_rotation_quaternion()
 		if flat > 0.0: look = look.slerp(Rig.palm(flat_fingers(h.aim, h.up), h.up).get_rotation_quaternion(), flat)
 		# The ball that touches things is thicker than the hand, so the palm comes down to meet them.
-		held = [h.ball - h.up * (HAND_RADIUS - 0.012) * flat + look * Vector3(0, 0, 0.06), Basis(look)]
+		var palm := h.ball - h.up * (Paw.RADIUS - Paw.PALM) * flat
+		var fingers := look * Vector3.FORWARD
+		var bent := war.paw.bend(h.ball, palm, fingers)
+		if bent != fingers: look = Quaternion(fingers, bent) * look
+		# A hand can't spin round in an instant, except when your real one does.
+		var bend := (look * h.aim.get_rotation_quaternion().inverse()).normalized()
+		var by := h.bend.angle_to(bend)
+		h.bend = h.bend.slerp(bend, minf(1.0, SPIN * dt / by)) if by > 0.01 else bend
+		look = h.bend * h.aim.get_rotation_quaternion()
+		palm += war.paw.nudge(h.ball, palm, look * Vector3.FORWARD)
+		held = [palm + h.slack + look * Vector3(0, 0, 0.06), Basis(look)]
 		curl *= 1.0 - flat
 	h.curl = h.curl.lerp(curl, 1.0 - exp(-20.0 * dt))
 	rig.curl(h.side, h.curl.x, h.curl.y, h.curl.z)
@@ -1088,7 +1088,7 @@ func _pose(dt: float) -> void:
 	for i in 2:
 		var h := hands[i]
 		h.aim = _aim(i)         # you may have turned since
-		lay(_rig, into, h, [POINT, Vector3(0, 0.95, 0.8), []] if war.menu.visible else holding(h), war.now, dt)
+		lay(_rig, into, h, [POINT, Vector3(0, 0.95, 0.8), []] if war.menu.visible else holding(h), war, dt)
 		h.blood = maxf(0.0, h.blood - dt * 0.012)
 	_rig.bloody(hands[0].blood, hands[1].blood)
 

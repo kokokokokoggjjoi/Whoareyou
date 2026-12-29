@@ -171,7 +171,7 @@ func tick(dt: float) -> void:
 			_slots[i].global_transform = Transform3D(Basis(Vector3.UP, _facing) * place[1], head + Basis(Vector3.UP, _facing) * (place[0] * Vector3(-1 if lefty else 1, 1, 1)))
 	var into := _rig.global_transform.affine_inverse()
 	for h in hands:
-		Player.lay(_rig, into, h, Player.holding(h), war.now, dt)
+		Player.lay(_rig, into, h, Player.holding(h), war, dt)
 		h.blood = maxf(0.0, h.blood - dt * 0.012)
 	_rig.bloody(hands[0].blood, hands[1].blood)
 	_label(now_)
@@ -193,7 +193,7 @@ func _landed(h: Player.Hand) -> void:
 	if war.now < h.printed_at + 0.22: return
 	h.printed_at = war.now
 	var on := war.ray(h.ball + h.normal * 0.02, h.ball - h.normal * 0.15)
-	h.blood = war.gore.press(h.ball - h.normal * Player.HAND_RADIUS, h.normal, Player.flat_fingers(h.aim, h.normal), h.side == "L", h.blood)
+	h.blood = war.gore.press(h.ball - h.normal * Paw.RADIUS, h.normal, Player.flat_fingers(h.aim, h.normal), h.side == "L", h.blood)
 	var hard: bool = on and on.collider.get_meta("what", "dirt") != "dirt"
 	war.effects.play("knock" if hard else "slap", h.ball, 0.35)
 

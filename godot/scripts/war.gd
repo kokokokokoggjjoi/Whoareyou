@@ -22,6 +22,7 @@ var soldiers: Array[Soldier] = []
 var player: Player
 var sounds := Sounds.new()
 var effects := Effects.new(self)
+var paw := Paw.new(self)
 var gore: Gore
 var land := Land.new()
 var modes: Modes

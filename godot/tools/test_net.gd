@@ -655,6 +655,8 @@ func _war() -> void:
 		w.playing = false
 		w._restart_at = INF
 	step(60)
+	for k in 10:            # let whatever has its pin out go off
+		if games.any(func(w: War) -> bool: return w.loose.any(func(l: Loose) -> bool: return l.goes < INF)): step(40)
 	check(a.scores == b.scores and a.scores == c.scores and a.scores[0] + a.scores[1] > 0, "everyone has the same score after it %s %s %s" % [a.scores, b.scores, c.scores])
 	var tally := func(w: War) -> Array:
 		var out := w.soldiers.map(func(s: Soldier) -> Array: return [s.id, s.kills, s.deaths, s.alive()])

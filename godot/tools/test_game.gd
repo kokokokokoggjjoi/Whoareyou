@@ -243,18 +243,23 @@ func _moving() -> void:
 	edge.y = war.ground_at(edge + Vector3.UP * 2)
 	check(edge.y - deep > 1.0 and edge.y - deep < 1.6, "trench is %.2f m deep" % (edge.y - deep))
 	p.teleport(wall + out * 0.7 + Vector3.UP * (deep + 0.75), atan2(-out.x, -out.z))
-	hands(Vector3(-0.2, 1.8, 0), Vector3(0.2, 1.8, 0))
-	step(4)
-	for pull in 3:
-		step(12, func(i: int) -> void:
-			var y := lerpf(0.9, 1.5, i / 11.0)
-			hands(Vector3(-0.2, y, -0.2 - i * 0.045), Vector3(0.2, y, -0.2 - i * 0.045)))
-		step(30, func(i: int) -> void:
-			var y := lerpf(1.5, 0.2, minf(i / 20.0, 1.0))
-			var z := -0.7 + maxf(0, i - 20) * 0.08
-			hands(Vector3(-0.2, y, z), Vector3(0.2, y, z)))
+	# As someone would: hands up, over the edge, pull down until you can see over it, then pull back to go forward.
+	var highest := -INF
+	var at := Vector2(0.9, -0.15)       # how high the hands are, and how far in front
+	var stage := 0
+	for k in 300:
+		highest = maxf(highest, p.head_at().y)
+		var over := p.head_at().y > edge.y + 0.3
+		var goal: Vector2 = [Vector2(1.85, -0.15), Vector2(1.85, -0.85), Vector2(0.6, -0.85), Vector2(at.x, 0.3)][stage]
+		at = at.move_toward(goal, 0.05)
+		if stage == 2 and over: stage = 3
+		elif at.distance_to(goal) < 0.01: stage = (stage + 1) % 4
+		hands(Vector3(-0.2, at.x, at.y), Vector3(0.2, at.x, at.y))
+		step(1)
+		if over and (p.head_at() - edge).dot(out) > 0.4: break
 	hands(Vector3(-0.3, 1.2, 0), Vector3(0.3, 1.2, 0))
 	step(120)
+	check(highest < edge.y + 1.6, "without being thrown in the air (%.1f m over the edge)" % (highest - edge.y))
 	check(p.head_at().y > edge.y + 0.3, "climbs out of a trench by hand")
 	# Endless map.
 	p.teleport(Vector3(49.9, war.ground_at(Vector3(49.9, 2, 0)) + 1.5, 0), 0.0)
@@ -626,7 +631,7 @@ func _arms() -> void:
 	for i in 2: p.hands[i].controller.basis = Basis(Vector3.RIGHT, -0.6)
 	step(140, func(k: int) -> void: hands(Vector3(-0.28, 0.7 - minf(k, 90) * 0.0035, -0.3), Vector3(0.28, 0.7 - minf(k, 90) * 0.0035, -0.3)))
 	var back: Vector3 = (r._skeleton.global_basis * Basis(r._skeleton.get_bone_pose_rotation(r.arms.L.bones[2])) * r.arms.L.palm.inverse()).y
-	var down := func(i: int) -> float: return p.hands[i].ball.y - war.ground_at(p.hands[i].ball + Vector3.UP * 0.3) - Player.HAND_RADIUS
+	var down := func(i: int) -> float: return p.hands[i].ball.y - war.ground_at(p.hands[i].ball + Vector3.UP * 0.3) - Paw.RADIUS
 	check(p.hands[0].touched_at > war.now - 0.1 and down.call(0) < 0.02 and down.call(1) < 0.03, "both hands rest on the ground")
 	check(back.dot(p.hands[0].normal) > 0.95, "palm down (%.2f)" % back.dot(p.hands[0].normal))
 	check(hand.call(0).distance_to(p.hands[0].ball) < 0.1 and hand.call(1).distance_to(p.hands[1].ball) < 0.1, "the hands you see are where your hands are")
