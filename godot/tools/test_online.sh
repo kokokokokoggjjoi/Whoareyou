@@ -10,7 +10,7 @@ part() {
   [ "$1" = title ] && title=WRONG
   [ "$1" = unset ] && title=
   if [ "$1" != offline ]; then PORT=$port RATE=4 NO_SIGNUPS=$([ "$1" = signups ] && echo 1) node tools/fake_playfab.js > "$OUT/$1.server" 2>&1 & FAKE=$!; sleep 0.5; fi
-  MONKEY_NO_STUN=1 MONKEY_TITLE=$title MONKEY_PLAYFAB=http://127.0.0.1:$port timeout ${LIMIT:-115} "$GODOT" --headless --path "${DIR:-.}" --script "${T:-tools/test_online.gd}" -- "$1" > "$OUT/$1" 2>&1
+  MONKEY_ICE=[] MONKEY_TITLE=$title MONKEY_PLAYFAB=http://127.0.0.1:$port timeout ${LIMIT:-115} "$GODOT" --headless --path "${DIR:-.}" --script "${T:-tools/test_online.gd}" -- "$1" > "$OUT/$1" 2>&1
   [ -n "$FAKE" ] && kill $FAKE
 }
 PARTS=${*:-rooms open trouble rubbish offline title signups unset}

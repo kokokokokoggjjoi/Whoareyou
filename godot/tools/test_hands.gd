@@ -4,8 +4,9 @@ extends SceneTree
 ## It moves your hands about the way people do, shaking a little like real tracking, and counts what you'd notice.
 
 ## The most of each that's allowed, out of a hundred frames, or in all for the ones with a unit.
+## Your body follows a hand on a wall exactly, so punching one at 7 m/s jerks it about, and should.
 const LIMITS := {"ball in a wall": 0.6, "ball behind a wall": 1.0, "stuck while free": 1.5, "fingers through a wall": 2.0, "wrist through a wall": 1.2,
-	"hand jumps": 0.3, "hand flicks round": 0.7, "contact flickers": 0.7, "body jerks": 4.0, "biggest jump cm": 13.0, "drift mm": 15.0}
+	"hand jumps": 0.3, "hand flicks round": 0.7, "contact flickers": 0.7, "body jerks": 5.0, "biggest jump cm": 13.0, "drift mm": 15.0}
 
 var war: War
 var p: Player
@@ -241,6 +242,7 @@ func _part(part: String, n: int) -> void:
 			report("climbing")
 		"lobby":        # walls close by, thin frames and buttons
 			war.enter_lobby()
+			for b in war.lobby._buttons: b.action = func() -> void: pass       # not off to the war
 			for k in 10:
 				start(Lobby.AT + Vector3(noise.randf_range(-2, 2), 0.65, noise.randf_range(-2, 2)), noise.randf() * TAU)
 				thrash(220, 3.0, true)

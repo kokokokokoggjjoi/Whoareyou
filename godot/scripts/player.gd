@@ -51,6 +51,7 @@ class Hand:
 	var was_real := Vector3.ZERO
 	var start := 0.0            # where along the gun the slide was grabbed
 	var speed := Vector3.ZERO
+	var turned := false         # you turned this frame, so it's somewhere else now and needn't glide there
 	var bend := Quaternion.IDENTITY     # how it's turned from the way your real hand points, to lie on things
 	var up := Vector3.UP        # the surface it's lying on
 	var flat := 0.0             # how flat it's lying, 0 to 1
@@ -504,6 +505,7 @@ func _turn(radians: float) -> void:
 		if h.mount == null: war.paw.turned(h, head, _target(h))
 		h.seen = h.ball - head
 		h.slack = Vector3.ZERO
+		h.turned = true
 	_facing += radians      # your shoulders come with you
 	velocity = velocity.rotated(Vector3.UP, radians)
 	for i in _speeds.size():
@@ -1060,6 +1062,7 @@ static func lay(rig: Rig, into: Transform3D, h: Hand, what: Array, war: War, dt:
 	if h.touching and not h.full():
 		h.touched_at = war.now
 		h.up = h.normal if h.flat < 0.05 else h.up.lerp(h.normal, 1.0 - exp(-25.0 * dt)).normalized()
+	if h.turned and not h.touching: h.flat = 0.0
 	h.flat = move_toward(h.flat, 1.0 if war.now < h.touched_at + 0.08 and not h.full() else 0.0, dt * 7.5)
 	var flat := smoothstep(0.0, 1.0, h.flat)
 	if held.is_empty():
@@ -1074,11 +1077,12 @@ static func lay(rig: Rig, into: Transform3D, h: Hand, what: Array, war: War, dt:
 		# A hand can't spin round in an instant, except when your real one does.
 		var bend := (look * h.aim.get_rotation_quaternion().inverse()).normalized()
 		var by := h.bend.angle_to(bend)
-		h.bend = h.bend.slerp(bend, minf(1.0, SPIN * dt / by)) if by > 0.01 else bend
+		h.bend = h.bend.slerp(bend, minf(1.0, SPIN * dt / by)) if by > 0.01 and not h.turned else bend
 		look = h.bend * h.aim.get_rotation_quaternion()
 		palm += war.paw.nudge(h.ball, palm, look * Vector3.FORWARD)
 		held = [palm + h.slack + look * Vector3(0, 0, 0.06), Basis(look)]
 		curl *= 1.0 - flat
+	h.turned = false
 	h.curl = h.curl.lerp(curl, 1.0 - exp(-20.0 * dt))
 	rig.curl(h.side, h.curl.x, h.curl.y, h.curl.z)
 	rig.move(h.side, what[0], into * held[0], into.basis * held[1], dt)

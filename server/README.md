@@ -1,4 +1,7 @@
-# Playing over the internet
+# Playing over the internet without PlayFab
+
+The game normally uses PlayFab for this, and then none of this is needed: see the main README. This is for people
+who would rather run something of their own. It is only used when the game has no PlayFab title ID.
 
 Headsets on the same Wi-Fi find each other without any of this. To play with someone in another house, both
 headsets have to reach a small server that passes messages between them. This folder is that server. It keeps

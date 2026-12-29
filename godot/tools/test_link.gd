@@ -40,10 +40,10 @@ func _host(guests: int) -> void:
 	net.open_room()
 	check(net.hosting(), "makes a room")
 	print("NEAR %s" % Net.near_code())
-	if net.server() != "":
-		check(await until(func() -> bool: return net.code.length() == 6, 10.0), "gets a code from the server")
+	if net.server() != "" or net.online():
+		check(await until(func() -> bool: return net.code.length() == 6, 10.0), "gets a code to use over the internet %s" % net.words)
 		print("FAR %s" % net.code)
-	check(await until(func() -> bool: return net.people().size() == guests + 1, 30.0), "%d people come" % guests)
+	check(await until(func() -> bool: return net.people().size() == guests + 1, 45.0), "%d people come" % guests)
 	await create_timer(1.0).timeout
 	war.lobby.begin()
 	await create_timer(1.5).timeout
@@ -64,7 +64,8 @@ func _guest(code: String) -> void:
 		check(net.nearby.size() == 1 and net.nearby[0].name == "MANGO", "once, with its name %s" % [net.nearby])
 		net.join_room(net.nearby[0])
 	else: net.join_code(code)
-	check(await until(net.on, 10.0), "gets in %s" % net.words)
+	var began := Time.get_ticks_msec()
+	check(await until(func() -> bool: return net.on() or not net.joining(), 70.0) and net.on(), "gets in after %.1f s %s" % [(Time.get_ticks_msec() - began) / 1000.0, net.words])
 	if not net.on(): return
 	var host := func() -> Friend: return war.who(Net.HOST_ID) as Friend
 	check(await until(func() -> bool: return host.call() != null and host.call().alive(), 5.0), "sees the host")

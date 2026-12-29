@@ -138,7 +138,8 @@ func settle(h: Player.Hand, head: Vector3, to: Vector3) -> void:
 ## Turns a hand so its fingers don't go into anything. "at" is the middle of the palm, "from" is somewhere near it that's
 ## sure to be out in the open. Gives back which way the fingers point.
 func bend(from: Vector3, at: Vector3, fingers: Vector3) -> Vector3:
-	for i in 3:
+	var last := Vector3.ZERO
+	for i in 4:
 		var tip := at + fingers * FINGERS
 		var hit := war.ray(from, tip + (tip - from).normalized() * PALM)
 		if hit.is_empty(): break
@@ -146,6 +147,12 @@ func bend(from: Vector3, at: Vector3, fingers: Vector3) -> Vector3:
 		var high: float = (at - hit.position).dot(n)
 		var least := clampf((PALM - high) / FINGERS, -1.0, 1.0)
 		if fingers.dot(n) >= least: break
+		if last != Vector3.ZERO and absf(n.dot(last)) < 0.8:        # a corner. They can only go along it
+			var along := n.cross(last).normalized()
+			fingers = (along * (1.0 if along.dot(fingers) >= 0.0 else -1.0) + (n + last) * 0.12).normalized()
+			last = Vector3.ZERO
+			continue
+		last = n
 		var flat := fingers.slide(n)
 		if flat.length() < 0.05: flat = Vector3.UP.slide(n) if absf(n.y) < 0.9 else Vector3.FORWARD.slide(n)
 		fingers = flat.normalized() * sqrt(1.0 - least * least) + n * least

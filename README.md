@@ -24,17 +24,21 @@ to the winning score wins.
 Two more gamemodes, capture the flags and last stand, are finished but switched off. To put them on
 the board, add `FLAGS` or `STAND` to `OPEN` at the top of `godot/scripts/modes.gd`.
 
-## Playing with friends
+## Playing together
 
 Up to 8 people can be in a room. Everyone needs the same version of the game. The two boards to the left of
 your scores do it all:
 
-- **Making a room**: push MAKE A ROOM. The code comes up on the board beside it.
-- **Joining on the same Wi-Fi**: the room shows up on the FRIENDS board by itself. Push it. If it doesn't
-  show up, type the room's 5-digit code and push JOIN.
-- **Joining over the internet**: type the 6-digit code. This only works once the server in `server/` is
-  running somewhere and the game knows its address. `server/README.md` has the steps.
-- **NEXT NAME** changes what others see over your head.
+- **PLAY ONLINE**: puts you in a room with other people who pressed it. If there isn't one, you get a room of
+  your own for the next person to find. Anyone with the game can end up in it.
+- **MAKE A ROOM**: a room only for people who have its code, which comes up on the board beside it.
+- **Joining with a code**: type it and push JOIN. It can take up to 20 seconds. Codes with 6 numbers work from
+  anywhere, codes with 5 only on the same Wi-Fi.
+- **On the same Wi-Fi**: rooms show up on the board by themselves. Push one. This needs no internet.
+- **NEXT NAME** changes what others see over your head. Names come from a list, so nobody can type a rude one.
+
+PLAY ONLINE and 6-number codes need PlayFab, which has to be set up once: see
+[Setting up PlayFab](#setting-up-playfab).
 
 Pick teams as usual. Whoever made the room sets the rules in their menu and starts the war, and bots fill
 the empty places. You can join in the middle of a war. The menu doesn't pause a shared war, and has LEAVE
@@ -42,6 +46,31 @@ ROOM. If someone leaves, a bot takes over. If the host leaves, everyone goes bac
 
 The host's headset runs the bots and decides who was hit, so the person with the best Wi-Fi should make the
 room. There is no voice chat.
+
+## Setting up PlayFab
+
+[PlayFab](https://playfab.com) is Microsoft's service for games. Here it signs people in, keeps the list of rooms, and
+introduces headsets to each other.
+
+1. Make an account at [developer.playfab.com](https://developer.playfab.com) and create a title (their word for a game).
+2. Copy the **Title ID** from the title's card, or from Settings. It's a few letters and numbers.
+3. Put it between the quotes after `const TITLE :=` at the top of `godot/scripts/playfab.gd`, and build the game again.
+
+The Title ID isn't a secret. The **secret key** on the same site is: never put it in the game or in this repository.
+
+If the board says PLAYFAB ISN'T LETTING THIS GAME SIGN UP NEW PLAYERS, look in the title's Settings, under API
+Features, for a setting that stops new players being created, and turn it off.
+
+Good to know:
+
+- PlayFab only makes the introductions. After that the headsets talk straight to each other, which is fast and costs
+  nothing, but it means their internet addresses are visible to the others in the room.
+- The game signs in with a random number it makes up, and sends no names or email addresses. Rooms carry the monkey name
+  from the list.
+- Two people on very strict networks (some schools, offices and mobile internet) can't reach each other directly.
+  The board says so. A TURN server fixes that: add its address to `ICE` at the top of `godot/scripts/online.gd`.
+- To ban someone, find them under Players in PlayFab. The board tells them.
+- The relay in `server/` is another way to do codes without PlayFab. It's only used when there is no Title ID.
 
 ## Controls
 
@@ -93,8 +122,9 @@ match is paused while it is open, unless you're playing with friends, and settin
 - Blood and wounds: `godot/scripts/gore.gd`, and `rig.gd` for the ones on the fur. Limp bodies:
   `ragdoll.gd`. Torn-off pieces: `godot/tools/build_gore.gd`, then run it
 - How the arms and hands move: `godot/scripts/rig.gd`
-- Playing together: `godot/scripts/net.gd` for who tells whom what, `link.gd` for getting it there, `pose.gd`
-  for how others move, and `friend.gd` for what you see of them. If you change what's sent, raise `VERSION`
+- How hands meet walls and the ground: `godot/scripts/paw.gd`
+- Playing together: `godot/scripts/net.gd` for who tells whom what, `link.gd` for getting it there on the same
+  Wi-Fi, `playfab.gd` and `online.gd` for getting it there over the internet, `pose.gd` for how others move, and `friend.gd` for what you see of them. If you change what's sent, raise `VERSION`
 - Ape textures: the `Ape_*` pictures in `godot/assets`
 
 ## Testing and building
@@ -105,10 +135,16 @@ godot --headless --path godot --script tools/test_game.gd              # everyth
 godot --headless --path godot --script tools/test_game.gd -- battle    # lobby moving menu guns things arms gore battle flags stand
 godot --headless --path godot --script tools/test_net.gd               # three games playing together, or for one part:
 godot --headless --path godot --script tools/test_net.gd -- war        # lobby fight things coming war rubbish
-godot/tools/test_link.sh path/to/godot                                 # the same over a real network, with the server
+godot --headless --path godot --script tools/test_hands.gd             # hands against walls: rest run trench fast turn wall climb lobby
+godot/tools/test_online.sh path/to/godot                               # rooms and codes, against a pretend PlayFab
+godot/tools/test_link.sh path/to/godot                                 # four copies over a real network. VIA=playfab for PlayFab
 godot --headless --path godot --export-release Quest raw.apk
 python godot/tools/quest_apk.py raw.apk HLP.apk debug.keystore MonkeyWar.apk
 ```
+
+The connections use [webrtc-native](https://github.com/godotengine/webrtc-native) 1.2.2, in `godot/addons`, with its licences.
+Only the parts for Quest and 64-bit Linux are included. To open the project on Windows or a Mac, unpack the whole
+download there.
 
 `Assets/MonkeyWar` is an earlier version of the war for the original Unity project. It has
 never been run, and the APK doesn't use it.

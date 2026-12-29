@@ -136,7 +136,9 @@ func _friends_board() -> void:
 				if net.on() or net.joining() or i >= net.nearby.size(): return ""
 				var r: Dictionary = net.nearby[i]
 				return "%s'S ROOM   %d/%d%s" % [r.name, r.count, Net.MOST, "   AT WAR" if r.playing else ""])
-	_friends = _words("", board * Vector3(0, 0.95, 0), X, 0.00095)
+	_friends = _words("", board * Vector3(0, 0.95, 0), X, 0.0009)
+	_friends.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_friends.width = 0.96 / _friends.pixel_size
 	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 0.43, 0)), Vector2(0.94, 0.16), "LEAVE ROOM", PLAIN, func() -> void: net.leave(), Callable(), 0.0012,
 		func() -> String: return "LEAVE ROOM" if net.on() else "STOP" if net.joining() else "")
 
@@ -323,10 +325,10 @@ func _write() -> void:
 		_code.position.y = 1.2
 		_code.text = ("ROOM CODE\n" + net.code + ("\n\nor they press\nPLAY ONLINE" if net.public else "\n\nfriends type\nthis to join") if net.code != "" else "ROOM OPEN") if net.hosting() else "YOU'RE IN\n\nthe host starts\nthe war"
 	else:
-		_friends.text = net.words if net.words != "" else "looking for rooms\non your Wi-Fi..." if net.nearby.is_empty() else ""
-		_friends.position.y = 1.1 if net.joining() else 0.85 if net.nearby.is_empty() else 0.45       # out of the way of the rooms
+		_friends.text = net.words.replace("\n", " ") if net.words != "" else "looking for rooms\non your Wi-Fi..." if net.nearby.is_empty() else ""
+		_friends.position.y = 1.1 if net.joining() else 0.85 if net.nearby.is_empty() else 0.5       # out of the way of the rooms
 		_code.position.y = 1.57
-		_code.text = _typed + "_" if _typed != "" else "TYPE A CODE"
+		_code.text = "" if net.joining() else _typed + "_" if _typed != "" else "TYPE A CODE"
 	_name.text = "you are " + war.player_name()
 	_about.text = "black monkeys\nvs white monkeys\n%d v %d, first to %d" % [war.team_size, war.team_size, war.points_to_win]
 	_hat.text = Record.HATS.get(r.settings.hat, "NO HAT")

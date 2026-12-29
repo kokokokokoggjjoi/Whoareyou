@@ -30,7 +30,7 @@ class Peer:
 	var _ways := []
 
 	func start(offering: bool) -> bool:
-		if rtc.initialize({iceServers = [] if OS.has_environment("MONKEY_NO_STUN") else ICE}) != OK: return false
+		if rtc.initialize({iceServers = _servers()}) != OK: return false
 		rtc.session_description_created.connect(_described)     # not lambdas: those would keep this alive for good
 		rtc.ice_candidate_created.connect(_found_way)
 		sure = rtc.create_data_channel("sure", {negotiated = true, id = 1, ordered = true})
@@ -38,6 +38,10 @@ class Peer:
 		if sure == null or quick == null: return false
 		for c: WebRTCDataChannel in [sure, quick]: c.write_mode = WebRTCDataChannel.WRITE_MODE_BINARY
 		return not offering or rtc.create_offer() == OK
+
+	static func _servers() -> Array:        # tests have their own, or none
+		if not OS.has_environment("MONKEY_ICE"): return ICE
+		return JSON.parse_string(OS.get_environment("MONKEY_ICE"))
 
 	func _described(type: String, sdp: String) -> void:
 		_sdp = {type = type, sdp = sdp}

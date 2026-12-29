@@ -165,4 +165,4 @@ http.createServer((req, res) => {
     }
     setTimeout(() => { res.writeHead(code, { "Content-Type": "application/json", ...(code === 429 ? { "Retry-After": out.retryAfterSeconds } : {}) }); res.end(JSON.stringify(out)); }, 60);
   });
-}).listen(Number(process.env.PORT) || 18090, "127.0.0.1", () => console.log("pretending to be PlayFab"));
+}).listen(Number(process.env.PORT) || 18090, process.env.HOST || "127.0.0.1", () => console.log("pretending to be PlayFab"));
