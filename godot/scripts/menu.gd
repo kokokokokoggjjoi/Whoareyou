@@ -29,28 +29,33 @@ func _init(w: War) -> void:
 	visible = false
 	var set_ := war.record.settings
 	var p := war.player
+	var host := func() -> String: return "   (HOST)" if war.net.guest() else ""       # not yours to change
 	_add(0, func() -> String: return "RESUME", close)
 	_add(0, func() -> String: return "TEAM:  " + War.TEAMS[p.team], war.change_team)
-	_add(0, func() -> String: return "TEAM SIZE:  %d v %d" % [war.team_size, war.team_size] if set_.mode != Modes.STAND else "YOUR SQUAD:  4", _team_size)
-	_add(0, func() -> String: return "BOTS:  " + SKILLS[war.skill], func() -> void:
+	_add(0, func() -> String: return "TEAM SIZE:  %d v %d" % [war.team_size, war.team_size] + host.call() if set_.mode != Modes.STAND else "YOUR SQUAD:  4", _team_size)
+	_add(0, func() -> String: return "" if war.net.guest() else "BOTS:  " + SKILLS[war.skill], func() -> void:
 		war.skill = (war.skill + 1) % SKILLS.size()
 		set_.skill = war.skill)
-	_add(0, func() -> String: return "FIRST TO:  %d" % war.modes.goal() if set_.mode != Modes.STAND else "HOLD AS LONG AS YOU CAN", _points)
-	_add(0, func() -> String: return "TIME:  " + Weather.NAMES[war.weather.which], func() -> void:
+	_add(0, func() -> String: return "FIRST TO:  %d" % war.modes.goal() + host.call() if set_.mode != Modes.STAND else "HOLD AS LONG AS YOU CAN", _points)
+	_add(0, func() -> String: return "TIME:  " + Weather.NAMES[war.weather.which] + host.call(), func() -> void:
+		if war.net.guest(): return
 		war.weather.choose((war.weather.which + 1) % Weather.NAMES.size())
-		set_.sky = war.weather.which)
-	_add(0, func() -> String: return "START" if war.in_lobby else "RESTART MATCH", func() -> void:
+		set_.sky = war.weather.which
+		war.net.tell_rules())
+	_add(0, func() -> String: return "" if war.net.guest() else "START" if war.in_lobby else "RESTART MATCH", func() -> void:
 		if war.in_lobby: war.lobby.begin()
 		else: war.restart()
 		close())
 	_add(0, func() -> String: return "" if war.in_lobby else "BACK TO BASE", func() -> void:
 		p.go_to_base()
 		close())
-	_add(0, func() -> String: return "" if war.in_lobby else "BACK TO LOBBY", func() -> void:
-		war.enter_lobby()
+	_add(0, func() -> String: return "LEAVE ROOM" if war.net.guest() or (war.in_lobby and war.net.on()) else "" if war.in_lobby else "ALL BACK TO LOBBY" if war.net.on() else "BACK TO LOBBY", func() -> void:
+		if war.net.guest() or war.in_lobby: war.net.leave()
+		else: war.enter_lobby()
 		close())
 	_add(0, func() -> String: return "QUIT GAME", func() -> void:
 		war.record.write()
+		war.net.leave()
 		war.get_tree().quit())
 
 	_add(1, func() -> String: return "HAT:  " + Record.HATS.get(set_.hat, "NONE"), p.next_hat)
@@ -168,7 +173,7 @@ func open() -> void:
 	scale = Vector3.ONE
 	look_at_from_position(at, at + ahead)
 	scale = Vector3.ONE * room
-	war.paused = true
+	war.paused = not war.net.on()       # other people won't wait for you
 	visible = true
 	_refresh()
 
@@ -178,13 +183,12 @@ func close() -> void:
 	war.record.write()
 
 func _team_size() -> void:
-	if war.modes.which == Modes.STAND: return
+	if war.modes.which == Modes.STAND or war.net.guest(): return
 	war.team_size = war.team_size % War.MOST + 1
 	war.record.settings.team_size = war.team_size
 	war.fill_teams()
-	if war.in_lobby: return
-	for s in war.soldiers:
-		if s is Bot: s.spawn()
+	war.net.tell_rules()
+	if not war.in_lobby: war.spawn_new()
 
 func _gore() -> void:
 	war.gore.on = not war.gore.on
@@ -193,12 +197,14 @@ func _gore() -> void:
 		war.gore.clear()
 
 func _points() -> void:
+	if war.net.guest(): return
 	war.points_to_win = POINTS[(POINTS.find(war.points_to_win) + 1) % POINTS.size()]
 	war.record.settings.points = war.points_to_win
 	war.show_score()
+	war.net.tell_rules()
 
 func _refresh() -> void:
-	_rank.text = war.record.rank_line()
+	_rank.text = war.record.rank_line() + ("" if not war.net.on() else "      ROOM %s" % war.net.code if war.net.code != "" else "      IN A ROOM")
 	for row in _rows:
 		var here: bool = row.page == page and row.label.call() != ""     # a row with nothing to say is hidden
 		row.box.visible = here

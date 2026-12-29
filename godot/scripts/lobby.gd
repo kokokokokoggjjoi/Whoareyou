@@ -2,6 +2,7 @@ class_name Lobby
 extends Node3D
 ## Where you start and where you come back to after a match: a hollow stump with the gamemodes on the wall.
 ## Push the buttons with your hands. The stump is built by tools/build_lobby.gd.
+## With other people you share it, and the host starts the war for everyone.
 
 const AT := Vector3(0, 60, 0)               # high above the map, which is hidden while you're here
 const MIRROR := AT + Vector3(3.2, 1.0, 0)
@@ -18,6 +19,10 @@ var _cheer := [0.0, 0.0]
 var _about: Label3D
 var _rank: Label3D
 var _hat: Label3D
+var _friends: Label3D        # who's here, or how it's going
+var _code: Label3D
+var _name: Label3D
+var _typed := ""
 var _clock := 0.0
 var _next_press := 0.0
 var _data: Dictionary = load("res://assets/Lobby.res").get_meta("lobby")
@@ -58,7 +63,8 @@ func _ready() -> void:
 			func() -> void: war.record.settings.mode = mode,
 			func() -> bool: return war.record.settings.mode == mode, 0.0022)
 	_about = _words("", board * Vector3(0.48, 1.13, 0), 0, 0.00125)
-	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 0.66, 0)), Vector2(1.7, 0.32), "PUSH TO START", GO, begin, func() -> bool: return true, 0.0021)
+	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 0.66, 0)), Vector2(1.7, 0.32), "PUSH TO START", GO, begin, func() -> bool: return true, 0.0021,
+		func() -> String: return "THE HOST STARTS" if war.net.guest() else "PUSH TO START")
 	_words("MOVE: push off the ground\nwith your hands", side(0) * Vector3(0, 0.17, -2.9), 0, 0.0011, Color(0.12, 0.08, 0.05), true)
 	for x: float in [-0.45, 0.45]:      # and something to get you in the mood
 		var gun := Guns.model("RPG" if x < 0 else "AR")
@@ -89,6 +95,9 @@ func _ready() -> void:
 	_words("YOU", side(12) * Vector3(0, 1.5, -3.095), 12, 0.002, Color(1, 0.82, 0.35))
 	_rank = _words("", side(12) * Vector3(0, 0.92, -3.095), 12, 0.00115)
 
+	_friends_board()
+	_code_board()
+
 	var lamp := OmniLight3D.new()       # what the lanterns give the monkeys and the boards
 	lamp.position = Vector3(0, 2.3, 0.4)
 	lamp.omni_range = 6.5
@@ -109,6 +118,45 @@ func _ready() -> void:
 	pane.material_override = sheen
 	pane.transform = side(4) * Transform3D(Basis.IDENTITY, Vector3(0, 0.76, -3.19))
 	add_child(pane)
+
+## Making a room, and the ones on your Wi-Fi. Once you're in one: who's there, and the way out.
+func _friends_board() -> void:
+	const X := 11
+	var net := war.net
+	var board := side(X) * Transform3D(Basis.IDENTITY, Vector3(0, 0, -3.095))
+	_words("FRIENDS", board * Vector3(0, 1.6, 0), X, 0.0018, Color(1, 0.82, 0.35))
+	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 1.39, 0)), Vector2(0.94, 0.19), "MAKE A ROOM", GO, net.open_room, func() -> bool: return true, 0.0014,
+		func() -> String: return "" if net.on() or net.joining() else "MAKE A ROOM")
+	for i in 3:
+		_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 1.0 - i * 0.2, 0)), Vector2(0.94, 0.15), "ROOM %d" % (i + 1), PLAIN,
+			func() -> void: if i < net.nearby.size(): net.join_room(net.nearby[i]), Callable(), 0.00095,
+			func() -> String:
+				if net.on() or net.joining() or i >= net.nearby.size(): return ""
+				var r: Dictionary = net.nearby[i]
+				return "%s'S ROOM   %d/%d%s" % [r.name, r.count, Net.MOST, "   AT WAR" if r.playing else ""])
+	_friends = _words("", board * Vector3(0, 0.95, 0), X, 0.00095)
+	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 0.43, 0)), Vector2(0.94, 0.16), "LEAVE ROOM", PLAIN, func() -> void: net.leave(), Callable(), 0.0012,
+		func() -> String: return "LEAVE ROOM" if net.on() else "STOP" if net.joining() else "")
+
+## Typing in the code of someone's room, and what you're called.
+func _code_board() -> void:
+	const X := 10
+	var net := war.net
+	var board := side(X) * Transform3D(Basis.IDENTITY, Vector3(0, 0, -3.095))
+	_code = _words("", board * Vector3(0, 1.57, 0), X, 0.0015, Color(1, 0.82, 0.35))
+	for i in 12:
+		var key: String = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "DEL", "0", "JOIN"][i]
+		_button(board * Transform3D(Basis.IDENTITY, Vector3((i % 3 - 1) * 0.32, 1.35 - i / 3 * 0.19, 0)), Vector2(0.25, 0.13), key, GO if key == "JOIN" else PLAIN, _key.bind(key), Callable(), 0.0012,
+			func() -> String: return "" if net.on() or net.joining() else key)
+	_name = _words("", board * Vector3(0, 0.6, 0), X, 0.0012)
+	_button(board * Transform3D(Basis.IDENTITY, Vector3(0, 0.44, 0)), Vector2(0.7, 0.15), "NEXT NAME", PLAIN, net.next_name, Callable(), 0.0011)
+
+func _key(key: String) -> void:
+	if key == "DEL": _typed = _typed.left(-1)
+	elif key == "JOIN":
+		war.net.join_code(_typed)
+		_typed = ""
+	elif _typed.length() < 6: _typed += key
 
 ## A wall's own space: its -z points out through the wall. There are sixteen, clockwise from straight ahead.
 static func side(i: float) -> Transform3D: return Transform3D(Basis(Vector3.UP, -TAU * i / 16.0), Vector3.ZERO)
@@ -144,7 +192,8 @@ func _words(text: String, at: Vector3, wall: float, size: float, color := Color(
 	add_child(label)
 	return label
 
-func _button(spot: Transform3D, size: Vector2, text: String, color: Color, action: Callable, lit := Callable(), letters := 0.0011) -> void:
+## "words" can say something else as things change, or nothing to hide it.
+func _button(spot: Transform3D, size: Vector2, text: String, color: Color, action: Callable, lit := Callable(), letters := 0.0011, words := Callable()) -> void:
 	var node := Node3D.new()
 	node.transform = spot
 	add_child(node)
@@ -173,12 +222,15 @@ func _button(spot: Transform3D, size: Vector2, text: String, color: Color, actio
 	label.outline_modulate = Color(0.06, 0.05, 0.04)
 	label.position.z = 0.027
 	cap.add_child(label)
-	_buttons.append({node = node, cap = cap, look = look, size = size, action = action, lit = lit, color = color, inside = [true, true], down = 0.0, text = text})
+	_buttons.append({node = node, cap = cap, look = look, size = size, action = action, lit = lit, color = color, inside = [true, true], down = 0.0, text = text, label = label, words = words})
 
 # --- What the buttons do
 
 ## Off to the trenches.
 func begin() -> void:
+	if war.net.guest():
+		war.tell("ONLY THE HOST CAN START", Color(1, 0.75, 0.4))
+		return
 	if not Modes.OPEN.has(war.record.settings.mode): war.record.settings.mode = Modes.OPEN[0]
 	war.record.write()
 	war.set_mode(war.record.settings.mode)
@@ -202,6 +254,13 @@ func tick(dt: float) -> void:
 	_clock += dt
 	var p := war.player
 	for b in _buttons:
+		if b.words.is_valid():
+			var now_: String = b.words.call()
+			b.node.visible = now_ != ""
+			if b.label.text != now_: b.label.text = now_
+			if now_ == "":
+				b.inside = [true, true]
+				continue
 		var into: Transform3D = b.node.global_transform.affine_inverse()
 		var deep := 0.0
 		for i in 2:
@@ -246,12 +305,27 @@ func tick(dt: float) -> void:
 	var at := p.head_at() - AT
 	var door := side(2).affine_inverse() * at
 	if absf(door.x) < 0.75 and door.y < 1.6 and door.z < -4.3 and door.z > -7.0:
+		if war.net.guest(): p.rest()
 		begin()
 	elif Vector2(at.x, at.z).length() > EDGE or at.y < -8.0:
 		p.rest()
 
 func _write() -> void:
 	var r := war.record
+	var net := war.net
+	if net.on():
+		var lines := PackedStringArray()
+		for s in net.people(): lines.append("%s  %s%s" % [War.TEAMS[s.team], war.player_name() if s == war.player else s.title, "  (you)" if s == war.player else ""])
+		_friends.text = "\n".join(lines) + ("\n" + net.words if net.words != "" else "")
+		_friends.position.y = 1.0
+		_code.position.y = 1.2
+		_code.text = ("ROOM CODE\n" + net.code + "\n\nfriends type\nthis to join" if net.code != "" else "ROOM OPEN") if net.hosting() else "YOU'RE IN\n\nthe host starts\nthe war"
+	else:
+		_friends.text = net.words if net.words != "" else "looking for rooms\non your Wi-Fi..." if net.nearby.is_empty() else ""
+		_friends.position.y = 1.0 if net.nearby.is_empty() or net.joining() else 1.2
+		_code.position.y = 1.57
+		_code.text = _typed + "_" if _typed != "" else "TYPE A CODE"
+	_name.text = "you are " + war.player_name()
 	_about.text = "black monkeys\nvs white monkeys\n%d v %d, first to %d" % [war.team_size, war.team_size, war.points_to_win]
 	_hat.text = Record.HATS.get(r.settings.hat, "NO HAT")
 	_rank.text = "%s\n\nkills   %d\nheadshots   %d\nbest streak   %d\nwins   %d of %d" % [r.rank_line().replace("   ", "\n"), r.totals.kills, r.totals.heads, r.totals.best_streak, r.totals.wins, r.totals.matches]

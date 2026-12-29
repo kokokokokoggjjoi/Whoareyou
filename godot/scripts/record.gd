@@ -10,7 +10,7 @@ static var path := "user://monkeywar.cfg"
 
 var xp := 0
 var totals := {kills = 0, deaths = 0, heads = 0, wins = 0, matches = 0, captures = 0, best_streak = 0, best_wave = 0}
-var settings := {mode = 0, sky = 0, team_size = 5, skill = 1, points = 30, smooth = false, sticky = false, lefty = false, gore = true, tunnel = true, volume = 3, hat = "Tin", tips = 0}
+var settings := {mode = 0, sky = 0, team_size = 5, skill = 1, points = 30, smooth = false, sticky = false, lefty = false, gore = true, tunnel = true, volume = 3, hat = "Tin", tips = 0, name = ""}
 
 func read() -> void:
 	var file := ConfigFile.new()

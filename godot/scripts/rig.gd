@@ -80,6 +80,7 @@ class Arm:
 	var aim := Vector3.ZERO         # where the wrist was last told to go
 	var at := Vector3.ZERO          # the wrist
 	var turn := Quaternion.IDENTITY # and the hand, in the rig's space
+	var was := Vector3.INF          # the wrist in the world, for hands with a top speed
 	var off := Vector3.ZERO         # what's left of a jump from one job to another
 	var twist := Quaternion.IDENTITY
 	var curl := PackedFloat32Array([-1, -1, -1])
@@ -91,6 +92,7 @@ static var _data := {}
 static var _skin: Shader
 static var _parts: Dictionary
 
+var fastest := INF              # metres a second a hand can go. Only for bots: people's hands go where they go
 var team := 0
 var head_mesh: MeshInstance3D
 var arms := {}
@@ -243,6 +245,14 @@ func move(side: String, job: int, wrist: Vector3, look: Basis, dt: float) -> voi
 	a.aim = wrist
 	var keep := exp(-GLIDE * dt)
 	a.off *= maxf(keep, 1.0 - QUICKEST * dt / maxf(a.off.length(), 0.001))
+	# Running, climbing, turning and swinging can all add up. The hand goes as fast as it can and catches up after.
+	if fastest < INF:
+		var here := global_transform * (wrist + a.off)
+		var gone := here - a.was
+		if gone.length() > fastest * dt and gone.length() < 1.0:
+			here = a.was + gone.limit_length(fastest * dt)
+			a.off = global_transform.affine_inverse() * here - wrist
+		a.was = here
 	a.twist = Quaternion.IDENTITY.slerp(a.twist, maxf(keep, 1.0 - QUICKEST_TURN * dt / maxf(a.twist.get_angle(), 0.001)))
 	_solve(a, wrist + a.off, a.twist * turn, dt)
 

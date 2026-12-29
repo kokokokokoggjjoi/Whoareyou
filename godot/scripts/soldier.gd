@@ -1,6 +1,6 @@
 class_name Soldier
 extends Node3D
-## Health, score and hit shapes shared by you and the bots.
+## Health, score and hit shapes shared by you, other people and the bots.
 
 const MAX_HEALTH := 100.0
 const SPAWN_PROTECTION := 1.5
@@ -8,6 +8,8 @@ const HEAL_DELAY := 6.0
 const HEAL_PER_SECOND := 15.0
 
 var war: War
+var id := 0                  # the same number on every headset
+var life := 0               # goes up each time they start again
 var team := 0
 var title := ""             # the name others see
 var health := 0.0
@@ -32,18 +34,30 @@ func body_top() -> Vector3: return head_at() + Vector3.DOWN * 0.25
 func chest() -> Vector3: return body_bottom().lerp(body_top(), 0.6)
 
 func revive() -> void:
+	life = life % 255 + 1
 	health = MAX_HEALTH
 	_safe_until = war.now + SPAWN_PROTECTION
 
 func heal(dt: float) -> void:
-	if alive() and war.now > _hurt_at + HEAL_DELAY:
+	if alive() and war.now > _hurt_at + HEAL_DELAY and not war.net.guest():
 		health = minf(MAX_HEALTH, health + HEAL_PER_SECOND * dt)
 
 ## "way" is the direction the bullet or blast was going. "how" is what did it. True if it did any harm.
 func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := false, blast := false, how := "") -> bool:
-	if not alive() or by.team == team or war.now < _safe_until or not war.fighting():
+	if not alive() or by.team == team or not war.fighting():
+		return false
+	if war.net.guest():         # the host decides
+		if by == war.player: war.net.claim(self, damage, at, way, head, how)
+		return by == war.player
+	if war.now < _safe_until:
 		return false
 	health = maxf(0.0, health - damage)
+	war.net.hurt(self, by, damage, at, way, head, blast, how)
+	harmed(damage, by, at, way, head, blast, how)
+	return true
+
+## What it looks and sounds like, on every headset. "health" is already what's left.
+func harmed(damage: float, by: Soldier, at: Vector3, way: Vector3, head: bool, blast: bool, how: String) -> void:
 	_hurt_at = war.now
 	hit_from = at - way * 3.0
 	hit_at = at
@@ -61,10 +75,11 @@ func hurt(damage: float, by: Soldier, at := chest(), way := Vector3.UP, head := 
 		killer = by.title
 		on_died(way, head, blast)
 	war.struck(by, self, at, damage, head, how)
-	return true
 
 ## The ape model, while it's in use.
 func model() -> Rig: return null
+## The gun they'd fire one of these from.
+func gun_out(_kind: int) -> Gun: return null
 func on_hurt(_way: Vector3) -> void: pass
 func on_died(_way: Vector3, _head: bool, _blast: bool) -> void: pass
 func spawn() -> void: pass

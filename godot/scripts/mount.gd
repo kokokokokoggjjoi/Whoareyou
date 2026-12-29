@@ -23,6 +23,9 @@ func _init(w: War, t: int, at: Transform3D) -> void:
 
 func handles() -> Vector3: return gun.to_global(HANDLES)
 
+## People can take it from a bot, but not from each other.
+func free_for(who: Soldier) -> bool: return held_by == null or held_by is Bot or held_by == who
+
 ## Where someone stands to use it.
 func behind() -> Vector3: return global_transform * Vector3(0, -0.3, 1.0)
 

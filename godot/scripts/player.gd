@@ -54,7 +54,10 @@ class Hand:
 	var printed_at := -10.0
 	var curl := Vector3.ZERO    # first finger, second finger and thumb
 	var blood := 0.0            # on the palm
-	var label := Label3D.new()
+	var aim := Basis.IDENTITY   # which way it points
+	var pull := 0.0             # the trigger and the grip
+	var squeeze := 0.0
+	var label: Label3D
 
 	func full() -> bool: return gun != null or mag != null or helping != null or thing != null or mount != null
 
@@ -73,12 +76,10 @@ class Slot:
 var origin := XROrigin3D.new()
 var camera := XRCamera3D.new()
 var hands: Array[Hand] = []
-var slots: Array[Slot] = [
-	Slot.new(Vector3(0.25, -0.42, -0.02), Basis(Vector3.RIGHT, -1.4), Guns.PISTOL),
-	Slot.new(Vector3(0.2, -0.08, 0.2), Basis(Vector3.RIGHT, 1.4)),
-	Slot.new(Vector3(-0.2, -0.08, 0.2), Basis(Vector3.RIGHT, 1.4)),
-	Slot.new(Vector3(0, -0.5, 0.2), Basis(Vector3.UP, 1.3), Guns.SHOVEL),
-]
+## Where guns hang, which way round, and the one kind that fits.
+static var HANGS := [[Vector3(0.25, -0.42, -0.02), Basis(Vector3.RIGHT, -1.4), Guns.PISTOL], [Vector3(0.2, -0.08, 0.2), Basis(Vector3.RIGHT, 1.4), Guns.NONE],
+	[Vector3(-0.2, -0.08, 0.2), Basis(Vector3.RIGHT, 1.4), Guns.NONE], [Vector3(0, -0.5, 0.2), Basis(Vector3.UP, 1.3), Guns.SHOVEL]]
+var slots: Array[Slot] = []
 const POUCH := Vector3(-0.25, -0.42, -0.04)
 const GRENADES := Vector3(0.1, -0.3, -0.15)
 const SIGNAL := Vector3(-0.1, -0.28, -0.15)
@@ -161,6 +162,7 @@ func _init(w: War) -> void:
 	head_radius = 0.16
 	body_radius = 0.2
 	title = "YOU"
+	for h: Array in HANGS: slots.append(Slot.new(h[0], h[1], h[2]))
 	var s: Dictionary = war.record.settings
 	smooth_turn = s.smooth
 	sticky = s.sticky
@@ -177,6 +179,7 @@ func _ready() -> void:
 	for side in ["L", "R"]:
 		var h := Hand.new()
 		h.side = side
+		h.label = Label3D.new()
 		h.controller = XRController3D.new()
 		h.controller.tracker = "left_hand" if side == "L" else "right_hand"
 		h.controller.pose = "aim"
@@ -298,7 +301,9 @@ func _shader(code: String) -> ShaderMaterial:
 	m.shader.code = code
 	return m
 
-func wear_hat(which: String) -> void: _reflection.hat(which)
+func wear_hat(which: String) -> void:
+	_reflection.hat(which)
+	war.net.looks_changed()
 
 func next_hat() -> void:
 	var hats := war.record.hats()
@@ -341,7 +346,9 @@ func join(t: int) -> void:
 
 ## In the lobby: nothing in your hands or on your belt.
 func rest() -> void:
-	teleport(Lobby.AT + Lobby.START, 0.0)
+	# With company, you each get your own spot.
+	var aside := Vector3.ZERO if id <= Net.HOST_ID else Vector3(0.75 * (1 if id % 2 else -1), 0, 0.5 * ((id / 2 - 1) % 4))
+	teleport(Lobby.AT + Lobby.START + aside, 0.0)
 	_dark = 1.0
 	_empty()
 	revive()
@@ -361,7 +368,7 @@ func _empty() -> void:
 		if h.gun != null: h.gun.queue_free()
 		if h.mag != null: h.mag.queue_free()
 		if h.thing != null: h.thing.queue_free()
-		if h.mount != null: h.mount.held_by = null
+		if h.mount != null and h.mount.held_by == self: war.man(h.mount, null)
 		h.gun = null
 		h.mag = null
 		h.thing = null
@@ -392,6 +399,17 @@ func _own(gun: Gun) -> Gun:
 func on_hurt(_way: Vector3) -> void:
 	_red = 1.0
 	for i in 2: _buzz(i, 0.6, 0.12)
+
+## Someone else got to it first.
+func lose(what: Object) -> void:
+	if not is_instance_valid(what): return
+	for h in hands:
+		if h.gun == what: h.gun = null
+		if h.thing == what: h.thing = null
+		if h.helping == what: h.helping = null
+	for s in slots:
+		if s.gun == what: s.gun = null
+	(what as Node).queue_free()
 
 func on_died(way: Vector3, _head: bool, blast: bool) -> void:
 	_red = 1.0
@@ -538,6 +556,7 @@ func _locomotion(dt: float) -> void:
 		var h := hands[i]
 		var to := _target(h)
 		var was := h.touching
+		if h.mount != null and h.mount.held_by != self: h.mount = null      # someone else has it
 		if h.mount != null:     # hanging on to something fixed holds you up
 			h.ball = h.anchor
 			h.touching = true
@@ -602,7 +621,7 @@ func _slap(i: int, speed: float) -> void:
 	var h := hands[i]
 	if war.now > h.printed_at + 0.22:
 		h.printed_at = war.now
-		h.blood = war.gore.press(h.ball - h.normal * HAND_RADIUS, h.normal, _flat_fingers(i, h.normal), h.side == "L", h.blood)
+		h.blood = war.gore.press(h.ball - h.normal * HAND_RADIUS, h.normal, flat_fingers(_aim(i), h.normal), h.side == "L", h.blood)
 	if speed < 0.4: return
 	var on := war.ray(h.ball + h.normal * 0.02, h.ball - h.normal * 0.15)
 	var hard: bool = on and on.collider.get_meta("what", "dirt") != "dirt"
@@ -633,6 +652,9 @@ func tick(dt: float) -> void:
 	var pulls := [_pressed(0, "trigger"), _pressed(1, "trigger")]
 	for i in 2:
 		var h := hands[i]
+		h.aim = _aim(i)
+		h.pull = _value(i, "trigger")
+		h.squeeze = _value(i, "grip")
 		h.speed = h.speed.lerp((h.ball - h.get_meta("was", h.ball)) / dt, 0.35)
 		h.set_meta("was", h.ball)
 		var off := h.ball - head_at()
@@ -706,7 +728,7 @@ func _grips(i: int) -> void:
 	if h.thing != null and war.now > h.thing.goes:       # too late
 		var bang := h.thing
 		h.thing = null
-		war._go_off(bang)
+		war.go_off(bang.what, bang.global_position, self)
 		bang.queue_free()
 	if pressed and not h.full():
 		_grab(i)
@@ -768,14 +790,14 @@ func _grab(i: int) -> void:
 			canisters -= 1
 			_keep(h, Loose.of_thing(war, "canister")))
 	for m in war.mounts:
-		if m.held_by != self:
+		if m.held_by != self and m.free_for(self):
 			offer.call(m.handles(), "mount", func() -> void:
 				h.mount = m
 				h.anchor = h.ball
-				m.held_by = self)
+				war.man(m, self))
 	if best[1].is_valid():
 		best[1].call()
-		war.effects.play("grab", h.ball, 0.6)
+		war.shout("grab", h.ball, 0.6)
 		_buzz(i, 0.4, 0.05)
 
 func _hold(h: Hand, gun: Gun) -> void:
@@ -828,7 +850,7 @@ func _let_go(i: int) -> void:
 		h.mag.queue_free()
 		h.mag = null
 	if h.mount != null:
-		h.mount.held_by = null
+		war.man(h.mount, null)
 		h.mount = null
 	if h.thing != null:
 		var l := h.thing
@@ -845,7 +867,7 @@ func _let_go(i: int) -> void:
 		l.by = self
 		l.dies = war.now + 40.0
 		if l.armed: _done["grenade"] = true
-		if h.speed.length() > 2.0: war.effects.play("swing", h.ball, 0.5)
+		if h.speed.length() > 2.0: war.shout("swing", h.ball, 0.5)
 		war.drop(l, l.global_transform, h.speed * 1.45)
 
 ## Moves a gun's slide, bolt or pump, with the noise and the empty case that go with it.
@@ -853,7 +875,7 @@ func _slide(i: int, g: Gun, to: float) -> void:
 	var had: bool = g.chambered or g.stats.manual
 	var got := g.work(to)
 	if got == "": return
-	war.effects.play(g.stats.slide_sound + "_" + got, hands[i].ball, 0.9)
+	war.shout(g.stats.slide_sound + "_" + got, hands[i].ball, 0.9)
 	_buzz(i, 0.6, 0.04)
 	if got == "back":
 		if had: war.gore.fling(g.to_global(g.stats.port), g.global_basis * Vector3(1.6, 1.3, 0.2), 0.02, Color(0.62, 0.08, 0.06) if g.kind == Guns.SHOTGUN else Gore.BRASS, false)
@@ -875,7 +897,7 @@ func _work(i: int) -> void:
 		g.insert(h.mag_rounds)
 		h.mag.queue_free()
 		h.mag = null
-		war.effects.play("mag_in", h.ball, 0.9)
+		war.shout("mag_in", h.ball, 0.9)
 		if not g.has_slide(): _done["reload"] = true
 		_buzz(0, 0.6, 0.06)
 		_buzz(1, 0.6, 0.06)
@@ -885,7 +907,7 @@ func _work(i: int) -> void:
 			drop = _pressed(i, "by_button") or drop
 		if drop and h.gun.stats.feed == "mag" and h.gun.mag != Guns.NONE:
 			war.drop_mag(h.gun.kind, h.gun.eject(), h.gun.to_global(h.gun.stats.seat + Vector3.DOWN * 0.08), h.speed)
-			war.effects.play("mag_out", h.ball, 0.8)
+			war.shout("mag_out", h.ball, 0.8)
 			_buzz(i, 0.4, 0.04)
 
 func _use(i: int, pull: bool, dt: float) -> void:
@@ -895,7 +917,8 @@ func _use(i: int, pull: bool, dt: float) -> void:
 		if h.thing.what == "banana":
 			if h.ball.distance_to(head_at() + Vector3.DOWN * 0.08) < 0.17:
 				health = minf(MAX_HEALTH, health + 60.0)
-				war.effects.play("munch", h.ball, 0.9)
+				war.net.ate()
+				war.shout("munch", h.ball, 0.9)
 				_buzz(i, 0.4, 0.2)
 				h.thing.queue_free()
 				h.thing = null
@@ -945,14 +968,15 @@ func _strike(i: int) -> void:
 			if h.gun == null and war.now > _five_at:
 				_five_at = war.now + 1.2
 				h.hit_at = war.now
-				war.effects.play("slap", h.ball, 0.7)
-				s._bark("hoot", true)
+				war.shout("slap", h.ball, 0.7)
+				if s is Bot and not war.net.guest(): s._bark("hoot", true)
+				else: war.shout("hoot", s.head_at(), 0.7)
 				_buzz(i, 0.6, 0.08)
 			continue
 		h.hit_at = war.now
 		var head := line[1].distance_to(s.head_at()) < 0.12
 		if s.hurt(harm * clampf(speed / 3.5, 0.7, 1.5) * (1.5 if head else 1.0), self, line[1], h.swing.normalized(), head, false, how):
-			war.effects.play("metal" if how == "SHOVEL" else "slap", line[1], 0.8)
+			war.shout("metal" if how == "SHOVEL" else "slap", line[1], 0.8)
 			_buzz(i, 1.0, 0.12)
 		return
 	if how == "SHOVEL" and speed > 4.0 and war.now > _swoosh_at:
@@ -1004,69 +1028,67 @@ func _status(g: Gun, i: int) -> String:
 	if g.mag > 0: return "%d LEFT\nPULL THE BOLT" % g.mag if g.stats.manual else "PULL THE SLIDE"
 	return "EMPTY\n%s drops the mag" % ("A" if i == 1 else "X")
 
+## Which way a body should face under a head. Looking straight down or up, "forward" doesn't say, but the top of the head does.
+static func faces(b: Basis, now_: float) -> float:
+	var ahead := (-b.z + b.y * b.z.y).slide(Vector3.UP)
+	return atan2(-ahead.x, -ahead.z) if ahead.length() > 0.1 else now_
+
 ## Your body turns to follow your head.
 func _face_body(dt: float) -> void:
 	var b := camera.global_basis
-	# Looking straight down or up, "forward" says nothing about which way you face, but the top of your head does.
-	var ahead := (-b.z + b.y * b.z.y).slide(Vector3.UP)
-	if ahead.length() > 0.1:
-		_facing = lerp_angle(_facing, atan2(-ahead.x, -ahead.z), 1.0 - exp(-7.0 * dt))
+	_facing = lerp_angle(_facing, faces(b, _facing), 1.0 - exp(-7.0 * dt))
 	_rig.global_transform = Transform3D(Basis(Vector3.UP, _facing), camera.global_position + b * Vector3(0, -0.02, 0.07))
 	_rig.turn_head(_rig.global_basis.inverse() * b.orthonormalized())
 
 ## Which way the fingers point when a hand is flat on something.
-func _flat_fingers(i: int, up: Vector3) -> Vector3:
-	var aim := _aim(i)
+static func flat_fingers(aim: Basis, up: Vector3) -> Vector3:
 	var flat := (aim * Vector3.FORWARD).slide(up) + (aim * Vector3.UP).slide(up) * 0.5
 	return flat.normalized() if flat.length() > 0.05 else (aim * Vector3.RIGHT).cross(up).normalized()
+
+## What a hand is doing, how far each finger is closed for it, and where that puts the wrist and hand if it's holding on to something.
+static func holding(h: Hand) -> Array:
+	var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
+	if h.gun != null:
+		return [GRIP, Vector3(0.5 + h.pull * 0.35, 0.95, 0.75), Rig.on_grip(h.side, h.gun.global_transform)]
+	if h.mount != null:
+		var b := h.mount.gun.global_basis.orthonormalized()
+		return [MOUNT, Vector3(0.9, 0.9, 0.5), [h.mount.gun.to_global(Mount.HANDLES + Vector3(out.x * 0.055, 0, 0.07)), Rig.palm(-b.z, b.y)]]
+	if h.helping != null:
+		var s := h.helping.stats
+		var pump: bool = s.slide == s.fore
+		var job := SLIDE if h.on_slide and not pump else FORE
+		var moved := Vector3(0, 0, h.helping._slide.position.z) if h.helping._slide != null and (h.on_slide or pump) else Vector3.ZERO
+		return [job, Vector3(0.55, 0.55, 0.45), Rig.on_slide(h.side, h.helping.global_transform, s.slide + moved) if job == SLIDE else Rig.on_fore(h.side, h.helping.global_transform, s.fore + moved)]
+	if h.full(): return [FREE, Vector3(0.7, 0.75, 0.6), []]
+	return [FREE, Vector3(0.12 + h.pull * 0.8, 0.15 + h.squeeze * 0.8, 0.1 + maxf(h.pull, h.squeeze) * 0.7), []]
+
+## Moves one of a model's hands to where it should be. "into" goes from the world to the model.
+static func lay(rig: Rig, into: Transform3D, h: Hand, what: Array, now: float, dt: float) -> void:
+	var curl: Vector3 = what[1]
+	var held: Array = what[2]
+	# Contact comes and goes many times a second, so the palm eases down and up again instead of flicking.
+	if h.touching and not h.full():
+		h.touched_at = now
+		h.up = h.normal if h.flat < 0.05 else h.up.lerp(h.normal, 1.0 - exp(-25.0 * dt)).normalized()
+	h.flat = move_toward(h.flat, 1.0 if now < h.touched_at + 0.08 and not h.full() else 0.0, dt * 7.5)
+	var flat := smoothstep(0.0, 1.0, h.flat)
+	if held.is_empty():
+		var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
+		var look := Rig.palm(h.aim * Vector3.FORWARD, h.aim * (out + Vector3.UP * 0.6)).get_rotation_quaternion()
+		if flat > 0.0: look = look.slerp(Rig.palm(flat_fingers(h.aim, h.up), h.up).get_rotation_quaternion(), flat)
+		# The ball that touches things is thicker than the hand, so the palm comes down to meet them.
+		held = [h.ball - h.up * (HAND_RADIUS - 0.012) * flat + look * Vector3(0, 0, 0.06), Basis(look)]
+		curl *= 1.0 - flat
+	h.curl = h.curl.lerp(curl, 1.0 - exp(-20.0 * dt))
+	rig.curl(h.side, h.curl.x, h.curl.y, h.curl.z)
+	rig.move(h.side, what[0], into * held[0], into.basis * held[1], dt)
 
 func _pose(dt: float) -> void:
 	var into := _rig.global_transform.affine_inverse()
 	for i in 2:
 		var h := hands[i]
-		var aim := _aim(i)
-		var out := Vector3.LEFT if h.side == "L" else Vector3.RIGHT
-		var pull := _value(i, "trigger")
-		var squeeze := _value(i, "grip")
-		var job := FREE
-		var curl := Vector3(0.12 + pull * 0.8, 0.15 + squeeze * 0.8, 0.1 + maxf(pull, squeeze) * 0.7)
-		var held := []
-		if war.menu.visible:
-			job = POINT
-			curl = Vector3(0, 0.95, 0.8)
-		elif h.gun != null:
-			job = GRIP
-			curl = Vector3(0.5 + pull * 0.35, 0.95, 0.75)
-			held = Rig.on_grip(h.side, h.gun.global_transform)
-		elif h.mount != null:
-			job = MOUNT
-			curl = Vector3(0.9, 0.9, 0.5)
-			var b := h.mount.gun.global_basis.orthonormalized()
-			held = [h.mount.gun.to_global(Mount.HANDLES + Vector3(out.x * 0.055, 0, 0.07)), Rig.palm(-b.z, b.y)]
-		elif h.helping != null:
-			var s := h.helping.stats
-			var pump: bool = s.slide == s.fore
-			job = SLIDE if h.on_slide and not pump else FORE
-			curl = Vector3(0.55, 0.55, 0.45)
-			var moved := Vector3(0, 0, h.helping._slide.position.z) if h.helping._slide != null and (h.on_slide or pump) else Vector3.ZERO
-			held = Rig.on_slide(h.side, h.helping.global_transform, s.slide + moved) if job == SLIDE else Rig.on_fore(h.side, h.helping.global_transform, s.fore + moved)
-		elif h.full(): curl = Vector3(0.7, 0.75, 0.6)
-
-		# Contact comes and goes many times a second, so the palm eases down and up again instead of flicking.
-		if h.touching and not h.full():
-			h.touched_at = war.now
-			h.up = h.normal if h.flat < 0.05 else h.up.lerp(h.normal, 1.0 - exp(-25.0 * dt)).normalized()
-		h.flat = move_toward(h.flat, 1.0 if war.now < h.touched_at + 0.08 and not h.full() else 0.0, dt * 7.5)
-		var flat := smoothstep(0.0, 1.0, h.flat)
-		if held.is_empty():
-			var look := Rig.palm(aim * Vector3.FORWARD, aim * (out + Vector3.UP * 0.6)).get_rotation_quaternion()
-			if flat > 0.0: look = look.slerp(Rig.palm(_flat_fingers(i, h.up), h.up).get_rotation_quaternion(), flat)
-			# The ball that touches things is thicker than the hand, so the palm comes down to meet them.
-			held = [h.ball - h.up * (HAND_RADIUS - 0.012) * flat + look * Vector3(0, 0, 0.06), Basis(look)]
-			curl *= 1.0 - flat
-		h.curl = h.curl.lerp(curl, 1.0 - exp(-20.0 * dt))
-		_rig.curl(h.side, h.curl.x, h.curl.y, h.curl.z)
-		_rig.move(h.side, job, into * held[0], into.basis * held[1], dt)
+		h.aim = _aim(i)         # you may have turned since
+		lay(_rig, into, h, [POINT, Vector3(0, 0.95, 0.8), []] if war.menu.visible else holding(h), war.now, dt)
 		h.blood = maxf(0.0, h.blood - dt * 0.012)
 	_rig.bloody(hands[0].blood, hands[1].blood)
 
@@ -1113,6 +1135,7 @@ func _show(dt: float) -> void:
 	if words != "": words += "\n" + war.table()
 	if words == "" and not alive():
 		words = "KNOCKED OUT BY %s\nback in %d" % [killer, maxi(1, ceili(died_at + RESPAWN - war.now))]
+	if war.net.silence() > 3.0: words = "WAITING FOR THE HOST..."
 	if words == "": words = _tip()
 	_message.visible = words != "" and not open
 	_message.text = words

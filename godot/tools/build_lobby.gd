@@ -10,6 +10,8 @@ const DOOR := 2
 const GLASS := 4                # the mirror
 const TEAMS := 14
 const RANK := 12
+const FRIENDS := 11
+const CODE := 10
 const DOOR_TALL := 1.5
 const LAMP_REACH := 3.4
 
@@ -226,13 +228,14 @@ func _boards() -> void:
 	s.at = turn(0)
 	s.box(Vector3(0, 0.17, -INSIDE + 0.27), Vector3(1.5, 0.24, 0.05), Color(0.5, 0.4, 0.27), 0.01)       # how to move
 	_frame(RANK, Vector2(1.24, 1.3), 1.0, -INSIDE + 0.07)
+	for side: int in [FRIENDS, CODE]: _frame(side, Vector2(1.12, 1.42), 1.01, -INSIDE + 0.07)
 	s.at = turn(TEAMS)
 	s.box(Vector3(0, 0.12, -2.8), Vector3(1.5, 0.24, 0.7), TIMBER.darkened(0.15), 0.012)       # what the two monkeys stand on
 	s.box(Vector3(0, 0.26, -2.28), Vector3(1.5, 0.52, 0.16), TIMBER, 0.012)
 	s.box(Vector3(0, 0.53, -2.28), Vector3(1.58, 0.05, 0.24), TIMBER.lightened(0.1), 0.01)
 	s.box(Vector3(0, 1.72, -INSIDE + 0.05), Vector3(1.2, 0.24, 0.05), SLATE, 0.01)
 	# Odds and ends.
-	s.at = turn(10.0)
+	s.at = turn(6.0)
 	s.box(Vector3(-0.1, 0.2, -2.75), Vector3(0.62, 0.4, 0.42), GREEN, 0.015)
 	s.box(Vector3(-0.1, 0.42, -2.75), Vector3(0.66, 0.05, 0.46), GREEN.darkened(0.2), 0.01)
 	s.box(Vector3(0.0, 0.57, -2.78), Vector3(0.4, 0.26, 0.3), GREEN.lightened(0.06), 0.012)

@@ -1,0 +1,14 @@
+{
+  "name": "monkey-war-relay",
+  "version": "1.0.0",
+  "description": "Passes messages between headsets playing Monkey War that aren't on the same Wi-Fi",
+  "private": true,
+  "type": "module",
+  "main": "relay.js",
+  "scripts": {
+    "start": "node relay.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": { "ws": "^8.18.0" }
+}

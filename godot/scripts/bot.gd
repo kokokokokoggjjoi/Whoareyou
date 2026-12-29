@@ -1,6 +1,7 @@
 class_name Bot
 extends Soldier
 ## A computer-controlled ape. It pops up from the fire step to shoot until its team goes over the top, then charges.
+## In someone else's room only the host's copy thinks. Ours follows what it's told, and works out its own arms.
 
 const RESPAWN := 4.0
 const SPEED := 4.0
@@ -12,7 +13,19 @@ const SKILL := [[6.0, 1.0, 0.45], [3.8, 0.65, 0.65], [2.0, 0.35, 0.9]]
 # How likely each is to go over the top when the whistle blows.
 const NERVE := {Guns.PISTOL: 0.8, Guns.AR: 0.8, Guns.RPG: 0.5, Guns.SMG: 1.0, Guns.SHOTGUN: 1.0, Guns.SNIPER: 0.05, Guns.MG: 0.0}
 
+const SIZE := 20                # bytes one takes in a packet
+
 static var _next_bark := 0.0
+
+class Moment:                   # where the host's copy was at some time
+	var t := 0.0
+	var at: Vector3
+	var yaw := 0.0
+	var v: Vector3
+	var aim: Quaternion
+	var after := 0              # who it's looking at
+	var flags := 0
+enum { NESTED = 1, SEES = 2, LOADING = 4, THROWING = 8 }
 
 var job := 0                # what it joined with. MG means it mans the nest and carries a pistol
 var kind := 0
@@ -58,6 +71,9 @@ var _walk := Vector3.ZERO
 var _path := PackedVector3Array()
 var _step := 0
 var _push := Vector3.ZERO    # away from anyone too close
+var _track := Pose.Track.new()
+var _since := 0.0           # when this life started, by the host's clock
+var _flags := 0
 
 func _init(w: War, t: int, j: int) -> void:
 	war = w
@@ -69,6 +85,7 @@ func _init(w: War, t: int, j: int) -> void:
 func head_at() -> Vector3: return global_position + Vector3.UP * 0.8
 func body_bottom() -> Vector3: return global_position + Vector3.UP * 0.35
 func model() -> Rig: return _rig if _model != null else null
+func gun_out(k: int) -> Gun: return _nest().gun if k == Guns.MG else gun
 func eyes() -> Vector3: return global_position + Vector3.UP * 0.75
 func nerve() -> float: return NERVE[job]
 
@@ -78,6 +95,7 @@ func _build() -> void:
 	_model = Node3D.new()
 	add_child(_model)
 	_rig = Rig.new()
+	_rig.fastest = 13.0
 	_rig.position.y = NECK
 	_rig.wear(team)
 	_rig.curl("R", 0.6, 0.95, 0.75)
@@ -123,10 +141,12 @@ func spawn() -> void:
 	if not charging: _go(_post)
 	revive()
 	_swing(0.0)
+	war.net.spawned(self)
 
 func on_died(way: Vector3, head: bool, blast: bool) -> void:
 	_leave_nest()
-	war.drop_gun(gun, gun.global_transform, velocity + way * (4.0 if blast else 1.0) + Vector3.UP * 1.5)
+	if war.net.guest(): gun.queue_free()        # the host drops it
+	else: war.drop_gun(gun, gun.global_transform, velocity + way * (4.0 if blast else 1.0) + Vector3.UP * 1.5)
 	gun = null
 	if not head: war.effects.play("scream", head_at(), 0.6, _voice)
 	war.gore.kill(self, _model, _rig, way, head, blast, velocity)
@@ -143,12 +163,12 @@ func flinch(chance: float) -> void:
 		_duck_until = maxf(_duck_until, war.now + randf_range(0.7, 1.6))
 
 func gloat(victim: Soldier) -> void:
-	if alive() and (victim == war.player or randf() < 0.25): _bark("laugh")
+	if alive() and not war.net.guest() and (not victim is Bot or randf() < 0.25): _bark("laugh")
 
 func _bark(sound: String, sure := false) -> void:
 	if sure or war.now > _next_bark or war.now < _next_bark - 20.0:
 		_next_bark = war.now + randf_range(0.8, 2.0)
-		war.effects.play(sound, head_at(), 0.75, _voice)
+		war.shout(sound, head_at(), 0.75, _voice)
 
 func charge() -> void:
 	charging = true
@@ -159,7 +179,7 @@ func charge() -> void:
 
 func _nest() -> Mount: return war.mounts[team]
 func _leave_nest() -> void:
-	if job == Guns.MG and _nest().held_by == self: _nest().held_by = null
+	if job == Guns.MG and _nest().held_by == self and not war.net.guest(): war.man(_nest(), null)
 
 func tick(dt: float) -> void:
 	if not alive():
@@ -178,13 +198,16 @@ func tick(dt: float) -> void:
 	_run(dt)
 	_throw()
 	if job == Guns.MG:
-		if at_post() and _nest().held_by == null: _nest().held_by = self
+		if at_post() and _nest().held_by == null: war.man(_nest(), self)
 		elif not at_post(): _leave_nest()
 		gun.visible = _nest().held_by != self
 	if _sees and war.now > _duck_until:
 		_aim_and_shoot(dt)
 	else:
 		gun.basis = gun.basis.orthonormalized().slerp(Basis(Vector3.RIGHT, -0.25), 1.0 - exp(-8.0 * dt)).orthonormalized()
+	_animate(dt)
+
+func _animate(dt: float) -> void:
 	# Someone far away doesn't need moving every single frame.
 	var far := global_position.distance_to(war.player.head_at())
 	var every := 1 if far < 14.0 else 2 if far < 28.0 else 4
@@ -192,21 +215,98 @@ func tick(dt: float) -> void:
 		_swing(dt * every)
 	if _floor: war.effects.shadow(shadow, _floor.position, _floor.normal, 0.0)
 
+# --- In someone else's room
+
+func pack() -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(SIZE)
+	b[0] = id
+	b[1] = NESTED * int(job == Guns.MG and _nest().held_by == self) + SEES * int(_sees) + LOADING * int(gun.rounds() == 0) + THROWING * int(war.now < _throw_at + 0.45)
+	Pose._place(b, 2, global_position, Pose.PLACE)
+	b.encode_s16(8, int(wrapf(rotation.y, -PI, PI) * 10000.0))
+	b.encode_s8(10, clampi(roundi(velocity.x * 20.0), -127, 127))
+	b.encode_s8(11, clampi(roundi(velocity.z * 20.0), -127, 127))
+	Pose._turn(b, 12, (_nest().gun if b[1] & NESTED else gun).global_basis.get_rotation_quaternion())
+	b[18] = _target.id if _sees and _target != null else 0
+	b[19] = ceili(health)
+	return b
+
+## The host has said where it was.
+func saw(b: PackedByteArray, i: int, when: float) -> void:
+	if not alive() or when < _since: return
+	var m := Moment.new()
+	m.t = when
+	m.flags = b[i + 1]
+	m.at = Vector3(b.decode_s16(i + 2), b.decode_s16(i + 4), b.decode_s16(i + 6)) / Pose.PLACE
+	m.yaw = b.decode_s16(i + 8) / 10000.0
+	m.v = Vector3(b.decode_s8(i + 10), 0, b.decode_s8(i + 11)) / 20.0
+	m.aim = Pose._turned(b, i + 12)
+	m.after = b[i + 18]
+	if b[i + 19] > 0: health = b[i + 19]
+	_track.add(m)
+
+## The host has put it on the map.
+func appear(at: Vector3, yaw: float, when: float) -> void:
+	benched = false
+	_build()
+	global_position = at
+	rotation = Vector3(0, yaw, 0)
+	velocity = Vector3.ZERO
+	_target = null
+	_sees = false
+	_floor = {}
+	_flags = 0
+	_since = when
+	_track.list.clear()
+	revive()
+	_swing(0.0)
+
+func follow(dt: float) -> void:
+	if not alive(): return
+	var at := _track.at(war.net.clock.now)
+	if not at.is_empty():
+		var a: Moment = at[0]
+		var b: Moment = at[1]
+		var k: float = at[2] if at[0].at.distance_to(at[1].at) < 4.0 else roundf(at[2])
+		global_position = a.at.lerp(b.at, k)
+		rotation.y = lerp_angle(a.yaw, b.yaw, k)
+		velocity = a.v.lerp(b.v, k)
+		var now_ := a if k < 0.5 else b
+		_target = war.who(now_.after) if now_.after > 0 else null
+		_sees = now_.flags & SEES and _target != null
+		if now_.flags & LOADING and not _flags & LOADING:
+			gun.mag = Guns.NONE
+			gun.chambered = false
+			gun.locked = gun.has_slide() and not gun.stats.manual
+			_loaded_at = war.now + gun.stats.bot_reload
+		elif _flags & LOADING and not now_.flags & LOADING: gun.refill()
+		if now_.flags & THROWING and not _flags & THROWING: _throw_at = war.now
+		_flags = now_.flags
+		var aim := Basis(a.aim.slerp(b.aim, k))
+		if job == Guns.MG:
+			gun.visible = not _flags & NESTED
+			if _flags & NESTED and _nest().held_by == self: _nest().aim(-aim.z, dt)
+		if not _flags & NESTED: gun.global_basis = aim
+	gun.tick(dt)
+	if velocity.length() > 0.05 or _floor.is_empty():
+		_floor = war.ray(global_position + Vector3.UP * 0.8, global_position + Vector3.DOWN * 4)
+	_animate(dt)
+
 func _reload() -> void:
 	if gun.stats.manual and not gun.chambered and gun.mag > 0 and war.now > gun._next:
 		gun.rack()      # works the bolt or the pump
 		gun._next = war.now + (1.8 if kind == Guns.SNIPER else 0.6)
-		war.effects.play(gun.stats.slide_sound + "_home", gun.global_position, 0.6)
+		war.shout(gun.stats.slide_sound + "_home", gun.global_position, 0.6)
 	if gun.rounds() > 0:
 		return
 	if _loaded_at < war.now - 0.1:
 		_loaded_at = war.now + gun.stats.bot_reload
 		if gun.eject() != Guns.NONE and gun.stats.feed == "mag":
 			war.drop_mag(kind, 0, gun.global_position, velocity)
-		war.effects.play("mag_out", gun.global_position, 0.6)
+		war.shout("mag_out", gun.global_position, 0.6)
 	elif war.now >= _loaded_at - 0.05:
 		gun.refill()
-		war.effects.play("mag_in", gun.global_position, 0.6)
+		war.shout("mag_in", gun.global_position, 0.6)
 
 func at_post() -> bool:
 	return not charging and errand == Vector3.INF and Vector2(_walk.x - _post.x, _walk.z - _post.z).length() < 0.6
@@ -300,10 +400,11 @@ func _throw() -> void:
 	var speed := sqrt(9.81 * d * d / maxf(d - to.y, 0.5))      # thrown up at 45 degrees
 	var l := Loose.of_thing(war, "grenade")
 	l.by = self
-	war.drop(l, Transform3D(Basis.IDENTITY, from), Vector3.ZERO)
-	l.pull_pin()
-	l.throw((flat / d + Vector3.UP).normalized() * speed)
-	war.effects.play("swing", from, 0.7)
+	l.armed = true
+	l._pin.visible = false
+	war.drop(l, Transform3D(Basis.IDENTITY, from), (flat / d + Vector3.UP).normalized() * speed)
+	war.shout("pin", from, 0.8)
+	war.shout("swing", from, 0.7)
 
 func _go(to: Vector3) -> void:
 	_path = NavigationServer3D.map_get_path(war.nav_map, _walk, to, true)
@@ -328,7 +429,7 @@ func _run(dt: float) -> void:
 			away.y = 0
 			if away.length_squared() < 0.64:
 				_push += away.normalized() * 2.0 if away.length() > 0.01 else Vector3(randf() - 0.5, 0, randf() - 0.5)
-	velocity = velocity.move_toward(want + _push, 14.0 * dt)
+	velocity = velocity.move_toward((want + _push).limit_length(SPEED * 1.25), 14.0 * dt)      # a crowd can't shove anyone faster than they can run
 	if velocity.length() > 0.05:
 		_walk += velocity * dt
 		if turn: _walk = NavigationServer3D.map_get_closest_point(war.nav_map, _walk)

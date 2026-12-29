@@ -1,7 +1,7 @@
 # Monkey War
 
 A Gorilla Tag fan game: black monkeys against white monkeys in the trenches. You play on one
-team and bots fill the other places, up to 7 v 7. Contains blood and gore, which the menu can
+team, alone or with up to 7 friends, and bots fill the other places, up to 7 v 7. Contains blood and gore, which the menu can
 turn off.
 
 The game is in `godot/`. It was rebuilt in Godot 4.7.2 from `HLP.apk`, using that game's own
@@ -23,6 +23,25 @@ to the winning score wins.
 
 Two more gamemodes, capture the flags and last stand, are finished but switched off. To put them on
 the board, add `FLAGS` or `STAND` to `OPEN` at the top of `godot/scripts/modes.gd`.
+
+## Playing with friends
+
+Up to 8 people can be in a room. Everyone needs the same version of the game. The two boards to the left of
+your scores do it all:
+
+- **Making a room**: push MAKE A ROOM. The code comes up on the board beside it.
+- **Joining on the same Wi-Fi**: the room shows up on the FRIENDS board by itself. Push it. If it doesn't
+  show up, type the room's 5-digit code and push JOIN.
+- **Joining over the internet**: type the 6-digit code. This only works once the server in `server/` is
+  running somewhere and the game knows its address. `server/README.md` has the steps.
+- **NEXT NAME** changes what others see over your head.
+
+Pick teams as usual. Whoever made the room sets the rules in their menu and starts the war, and bots fill
+the empty places. You can join in the middle of a war. The menu doesn't pause a shared war, and has LEAVE
+ROOM. If someone leaves, a bot takes over. If the host leaves, everyone goes back to their own lobby.
+
+The host's headset runs the bots and decides who was hit, so the person with the best Wi-Fi should make the
+room. There is no voice chat.
 
 ## Controls
 
@@ -57,7 +76,7 @@ artillery where you throw it. Points raise your rank, and ranks unlock hats.
 
 The menu also has back to lobby, team, team size, bot difficulty, winning score, time of day,
 turning, dark edges when moving, gun hand, grip (hold or tap), volume, gore, hat and scores. The
-match is paused while it is open, and settings are saved.
+match is paused while it is open, unless you're playing with friends, and settings are saved.
 
 ## Changing things
 
@@ -74,6 +93,8 @@ match is paused while it is open, and settings are saved.
 - Blood and wounds: `godot/scripts/gore.gd`, and `rig.gd` for the ones on the fur. Limp bodies:
   `ragdoll.gd`. Torn-off pieces: `godot/tools/build_gore.gd`, then run it
 - How the arms and hands move: `godot/scripts/rig.gd`
+- Playing together: `godot/scripts/net.gd` for who tells whom what, `link.gd` for getting it there, `pose.gd`
+  for how others move, and `friend.gd` for what you see of them. If you change what's sent, raise `VERSION`
 - Ape textures: the `Ape_*` pictures in `godot/assets`
 
 ## Testing and building
@@ -82,6 +103,9 @@ match is paused while it is open, and settings are saved.
 godot --headless --path godot --import
 godot --headless --path godot --script tools/test_game.gd              # everything, or for one part:
 godot --headless --path godot --script tools/test_game.gd -- battle    # lobby moving menu guns things arms gore battle flags stand
+godot --headless --path godot --script tools/test_net.gd               # three games playing together, or for one part:
+godot --headless --path godot --script tools/test_net.gd -- war        # lobby fight things coming war rubbish
+godot/tools/test_link.sh path/to/godot                                 # the same over a real network, with the server
 godot --headless --path godot --export-release Quest raw.apk
 python godot/tools/quest_apk.py raw.apk HLP.apk debug.keystore MonkeyWar.apk
 ```
